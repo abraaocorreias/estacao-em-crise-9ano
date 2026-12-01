@@ -90,6 +90,7 @@
             <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:2px;">
               <span class="badge badge-cyan" id="hudRoomEp">9A · EP 1</span>
               <span class="badge" id="hudTeamBadge">Equipe</span>
+              <span class="badge" id="hudNetBadge" style="font-size:10px;">Local</span>
             </div>
           </div>
         </div>
@@ -353,12 +354,39 @@
           classe: stApp.profile.classe,
           custom: stApp.profile.custom,
           modoAee: stApp.profile.modoAee
+        }, function (res) {
+          if (res && res.authMismatch) rotateClientIdAndRejoin();
         });
         try {
           if (!localStorage.getItem(TUT_SEEN_KEY)) {
             document.getElementById("modalTutorial").style.display = "flex";
           }
         } catch (e) {}
+      }
+
+      function compactProfile() {
+        return stApp.profile ? {
+          nome: stApp.profile.nome,
+          classe: stApp.profile.classe,
+          custom: stApp.profile.custom,
+          modoAee: stApp.profile.modoAee,
+          cla: stApp.profile.cla
+        } : null;
+      }
+
+      function rotateClientIdAndRejoin() {
+        if (!stApp.profile) return;
+        stApp.profile.alunoId = "OP_" + Math.random().toString(36).slice(2, 9).toUpperCase();
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(stApp.profile)); } catch (e) {}
+        OverpassNet.initClient(stApp.profile.sala, stApp.profile.alunoId, onSnapshot);
+        OverpassNet.dispatch({
+          type: "JOIN_LOBBY",
+          alunoId: stApp.profile.alunoId,
+          nome: stApp.profile.nome,
+          classe: stApp.profile.classe,
+          custom: stApp.profile.custom,
+          modoAee: stApp.profile.modoAee
+        });
       }
 
       function closeTutorialModal() {
@@ -374,6 +402,24 @@
         stApp.snap = snap;
         stApp.lastStatus = snap.status;
         stApp.lastEp = snap.episodio;
+
+        // Auto-cura: se o Telão reiniciou/resetou ou perdeu JOIN_LOBBY inicial, reenvia JOIN_LOBBY
+        if (OverpassNet.getFirebaseUrl() && stApp.profile && snap.sala === stApp.profile.sala && !snap.me) {
+          const nowTs = Date.now();
+          if (nowTs - (stApp.lastRejoinAt || 0) > 3000) {
+            stApp.lastRejoinAt = nowTs;
+            OverpassNet.dispatch({
+              type: "JOIN_LOBBY",
+              alunoId: stApp.profile.alunoId,
+              nome: stApp.profile.nome,
+              classe: stApp.profile.classe,
+              custom: stApp.profile.custom,
+              modoAee: stApp.profile.modoAee
+            }, function (res) {
+              if (res && res.authMismatch) rotateClientIdAndRejoin();
+            });
+          }
+        }
         if (snap.me) {
           stApp.profile.cla = snap.me.cla;
           if ((snap.me.sabCharges || 0) > stApp.prevSabCharges) {
@@ -431,6 +477,12 @@
         tb.textContent = "Equipe " + cInfo.nome;
         tb.style.borderColor = cInfo.cor;
         tb.style.color = cInfo.cor;
+        const nb = document.getElementById("hudNetBadge");
+        if (nb) {
+          const online = !!OverpassNet.getFirebaseUrl();
+          nb.textContent = online ? "☁️ Online" : "⚠️ Offline Local";
+          nb.className = "badge " + (online ? "badge-green" : "badge-gold");
+        }
 
         const myClan = (snap.clans && snap.clans[me.cla]) || { stability: 0, tasksDone: 0, tasksGoal: 18 };
         const pct = Math.min(100, Math.round(myClan.stability || 0));
@@ -535,13 +587,27 @@
 
         stage.querySelectorAll(".btn-join-cabin").forEach(function (btn) {
           btn.onclick = function () {
+            const targetCla = btn.getAttribute("data-cla");
+            const prevTxt = btn.textContent;
+            btn.disabled = true;
+            btn.textContent = "Trocando...";
             OverpassNet.dispatch({
               type: "CHOOSE_CLAN",
               alunoId: stApp.profile.alunoId,
-              cla: btn.getAttribute("data-cla")
+              cla: targetCla,
+              profile: compactProfile()
             }, function (res) {
-              if (res && res.ok) AlunoSFX.play("taskOk");
-              else if (res && res.erro) alert(res.erro);
+              if (res && res.authMismatch) {
+                rotateClientIdAndRejoin();
+                return;
+              }
+              if (res && res.ok) {
+                AlunoSFX.play("taskOk");
+              } else {
+                btn.disabled = false;
+                btn.textContent = prevTxt;
+                if (res && res.erro) alert(res.erro);
+              }
             });
           };
         });
@@ -581,7 +647,8 @@
             btnSab.onclick = function () {
               const targetCla = document.getElementById("selSabTargetCla").value;
               const sabKind = document.getElementById("selSabKind").value;
-              OverpassNet.dispatch({ type: "USE_SABOTAGE", alunoId: stApp.profile.alunoId, targetCla: targetCla, sabKind: sabKind }, function (res) {
+              OverpassNet.dispatch({ type: "USE_SABOTAGE", alunoId: stApp.profile.alunoId, targetCla: targetCla, sabKind: sabKind, profile: compactProfile() }, function (res) {
+                if (res && res.authMismatch) { rotateClientIdAndRejoin(); return; }
                 if (res && res.ok) AlunoSFX.play("stealthKill");
                 else if (res && res.erro && document.getElementById("sabActionMsg")) {
                   document.getElementById("sabActionMsg").textContent = res.erro;
@@ -606,8 +673,8 @@
         const bHi = document.getElementById("btnSupHint");
         bSh.disabled = !(snap.status === "ACTIVE" && eng >= 80);
         bHi.disabled = !(snap.status === "ACTIVE" && eng >= 70);
-        bSh.onclick = function () { OverpassNet.dispatch({ type: "USE_SUPPORT", alunoId: stApp.profile.alunoId, kind: "ESCUDO" }); AlunoSFX.play("crate"); };
-        bHi.onclick = function () { OverpassNet.dispatch({ type: "USE_SUPPORT", alunoId: stApp.profile.alunoId, kind: "PISTA" }); AlunoSFX.play("taskOk"); };
+        bSh.onclick = function () { OverpassNet.dispatch({ type: "USE_SUPPORT", alunoId: stApp.profile.alunoId, kind: "ESCUDO", profile: compactProfile() }); AlunoSFX.play("crate"); };
+        bHi.onclick = function () { OverpassNet.dispatch({ type: "USE_SUPPORT", alunoId: stApp.profile.alunoId, kind: "PISTA", profile: compactProfile() }); AlunoSFX.play("taskOk"); };
 
         document.getElementById("sideFeed").innerHTML = (snap.feed || []).map(function (f) {
           const col = (f.cla && OVERPASS_CLANS[f.cla]) ? OVERPASS_CLANS[f.cla].cor : "var(--cyan)";
@@ -671,7 +738,8 @@
           b.onclick = function () {
             body.querySelectorAll(".btn-forensic-opt").forEach(function (x) { x.disabled = true; });
             const ok = Number(b.getAttribute("data-idx")) === Number(q.correta);
-            OverpassNet.dispatch({ type: "INVESTIGATE_CASE", alunoId: stApp.profile.alunoId, acertou: ok }, function (res) {
+            OverpassNet.dispatch({ type: "INVESTIGATE_CASE", alunoId: stApp.profile.alunoId, acertou: ok, profile: compactProfile() }, function (res) {
+              if (res && res.authMismatch) { rotateClientIdAndRejoin(); return; }
               const rBox = document.getElementById("forensicRes");
               if (!rBox) return;
               if (res && res.revealed === true) {
@@ -810,11 +878,13 @@
             type: "SUBMIT_TASK",
             taskKind: "BINARY",
             alunoId: stApp.profile.alunoId,
+            profile: compactProfile(),
             questaoId: lock.id,
             descritor: "TRAVA_BINARIA",
             tempoMs: tempoMs,
             acertou: ok
           }, function (res) {
+            if (res && res.authMismatch) rotateClientIdAndRejoin();
             const fb = document.getElementById("qFeedback");
             if (!fb) return;
             const ptsEarned = (res && res.pts != null) ? res.pts : (ok ? 180 : 0);
@@ -939,6 +1009,7 @@
           type: "SUBMIT_TASK",
           taskKind: "QUESTION",
           alunoId: stApp.profile.alunoId,
+          profile: compactProfile(),
           questaoId: q.id,
           descritor: q.descritor,
           bonusPitagoras: !!q.bonusPitagoras,
@@ -946,6 +1017,7 @@
           tempoMs: tempoMs,
           acertou: ok
         }, function (res) {
+          if (res && res.authMismatch) rotateClientIdAndRejoin();
           const fb = document.getElementById("qFeedback");
           if (!fb) return;
           const ptsEarned = (res && res.pts != null) ? res.pts : (ok ? 100 : 0);
@@ -982,7 +1054,7 @@
           </div>
         `;
         Paintball3D.mount(document.getElementById("paintCanvas"), stApp.profile, function (hits) {
-          OverpassNet.dispatch({ type: "PAINT_SPLAT", alunoId: stApp.profile.alunoId, hits: hits });
+          OverpassNet.dispatch({ type: "PAINT_SPLAT", alunoId: stApp.profile.alunoId, profile: compactProfile(), hits: hits });
         });
       }
 

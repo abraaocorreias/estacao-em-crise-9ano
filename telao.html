@@ -16,6 +16,7 @@
         <div>
           <div style="display:flex; align-items:center; gap:6px;">
             <span class="hero-kicker" style="font-size:10px;">ESTAÇÃO REMI-IX // TELÃO CENTRAL</span>
+            <span id="hostNetModeBadge" class="badge badge-gold" style="font-size:10px;">⚠️ Modo Local</span>
             <span id="cloudResumeBadge" class="badge badge-green" style="display:none; font-size:10px;">☁️ Retomada do Firebase</span>
           </div>
           <div style="display:flex; gap:6px; margin-top:2px;">
@@ -500,6 +501,18 @@
         document.getElementById("onlineBadge").textContent = snap.totalPlayers + " conectados";
         document.getElementById("centerTimer").textContent = fmt(snap.remainingSec);
         document.getElementById("cloudResumeBadge").style.display = snap.resumedFromCloud ? "inline-flex" : "none";
+        const netCfg = OverpassNet.getConfig();
+        const hostBadge = document.getElementById("hostNetModeBadge");
+        if (netCfg.dbUrl && netCfg.apiKey) {
+          hostBadge.textContent = "☁️ Firebase ON";
+          hostBadge.className = "badge badge-green";
+        } else if (netCfg.dbUrl) {
+          hostBadge.textContent = "⚠️ Falta API Key";
+          hostBadge.className = "badge badge-gold";
+        } else {
+          hostBadge.textContent = "⚠️ Modo Local";
+          hostBadge.className = "badge badge-gold";
+        }
         document.getElementById("centerClimaxBadge").style.display = (snap.climax && snap.status === "ACTIVE") ? "inline-flex" : "none";
 
         const rCfg = snap.rules || { tasksPerSab: 2, sabCooldownSec: 25, detAttempts: 1 };

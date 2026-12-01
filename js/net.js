@@ -44,9 +44,12 @@ const OverpassNet = (function () {
   let hostDirtyPrivate = false;
   let processedMsgIds = {};
   let resumedFromCloud = false;
+  let hostReadyPromise = null;
+  let pollingInbox = false;
   let clientSse = null;
   let clientPollTimer = null;
-  let claimedRooms = {};
+  let clientPullNowFn = null;
+  let claimPromises = {};
 
   try { bc = new BroadcastChannel("overpass_crisis_v2"); } catch (e) {}
   try {
@@ -212,16 +215,100 @@ const OverpassNet = (function () {
     st.station.tasksGoal = Math.max(24, totalGoal);
   }
 
+  function normalizeState(st) {
+    if (!st || typeof st !== "object") return createRoomState(currentRoom, 1, 35, null);
+    st.version = 2;
+    st.sala = cleanRoom(st.sala || currentRoom);
+    st.episodio = Number(st.episodio) || 1;
+    st.status = st.status || "LOBBY";
+    st.rules = Object.assign(defaultRules(), st.rules || {});
+    if (!st.timer || typeof st.timer !== "object") {
+      st.timer = { durationSec: 2100, startedAt: 0, remainingSec: 2100 };
+    } else {
+      st.timer.durationSec = Number(st.timer.durationSec) || 2100;
+      st.timer.startedAt = Number(st.timer.startedAt) || 0;
+      st.timer.remainingSec = Math.max(0, Number(st.timer.remainingSec != null ? st.timer.remainingSec : st.timer.durationSec));
+    }
+    const m = epMeta(st.episodio);
+    if (!st.station || typeof st.station !== "object") {
+      st.station = {
+        threatName: THREAT_NAMES[m.numero] || "Ameaça Orbital",
+        bossNome: m.bossNome, bossTitulo: m.bossTitulo,
+        tasksDone: 0, tasksGoal: 48, furyActive: false
+      };
+    } else {
+      st.station.tasksDone = Number(st.station.tasksDone) || 0;
+      st.station.tasksGoal = Math.max(24, Number(st.station.tasksGoal) || 48);
+    }
+    if (!st.clans || typeof st.clans !== "object") st.clans = {};
+    CLANS.forEach(function (cid) {
+      const c = st.clans[cid] || {};
+      st.clans[cid] = {
+        id: cid,
+        nome: CLAN_NAMES[cid],
+        stability: Number(c.stability) || 0,
+        tasksDone: Number(c.tasksDone) || 0,
+        tasksGoal: Math.max(6, Number(c.tasksGoal) || 18),
+        score: Number(c.score) || 0,
+        shields: Number(c.shields) || 0,
+        pistaBoostUntil: Number(c.pistaBoostUntil) || 0,
+        sabDealt: Number(c.sabDealt) || 0,
+        unmasks: Number(c.unmasks) || 0,
+        paintSplats: Number(c.paintSplats) || 0
+      };
+    });
+    st.players = (st.players && typeof st.players === "object") ? st.players : {};
+    Object.keys(st.players).forEach(function (pid) {
+      const p = st.players[pid];
+      if (!p || typeof p !== "object") { delete st.players[pid]; return; }
+      p.id = p.id || pid;
+      p.n = String(p.n || "Tripulante").slice(0, 26);
+      p.cla = CLAN_NAMES[p.cla] ? p.cla : "VORTICE";
+      p.cls = p.cls || "STRIKER";
+      p.custom = p.custom || { visor: "cyan", hat: "visor", trail: "plasma" };
+      p.aee = !!p.aee;
+      p.pts = Number(p.pts) || 0;
+      p.campPts = Number(p.campPts) || 0;
+      p.ok = Number(p.ok) || 0;
+      p.tot = Number(p.tot) || 0;
+      p.cmb = Number(p.cmb) || 0;
+      p.tasksDone = Number(p.tasksDone) || 0;
+      p.campTasks = Number(p.campTasks) || 0;
+      p.eng = Number(p.eng != null ? p.eng : 30);
+      p.sup = Number(p.sup) || 0;
+      p.sabProgress = Number(p.sabProgress) || 0;
+      p.sabCharges = Number(p.sabCharges) || 0;
+      p.lastSabAt = Number(p.lastSabAt) || 0;
+      p.sabUsed = Number(p.sabUsed) || 0;
+      p.sabReceived = Number(p.sabReceived) || 0;
+      p.immuneUntil = Number(p.immuneUntil) || 0;
+      p.debuff = p.debuff || null;
+      p.detCooldownUntil = Number(p.detCooldownUntil) || 0;
+      p.unmasks = Number(p.unmasks) || 0;
+      p.paintHits = Number(p.paintHits) || 0;
+      p.badges = Array.isArray(p.badges) ? p.badges : [];
+    });
+    st.privateCases = (st.privateCases && typeof st.privateCases === "object") ? st.privateCases : {};
+    Object.keys(st.privateCases).forEach(function (cid) {
+      if (st.privateCases[cid] && !st.privateCases[cid].triedBy) st.privateCases[cid].triedBy = {};
+    });
+    st.revealedCases = Array.isArray(st.revealedCases) ? st.revealedCases : [];
+    st.errorStats = (st.errorStats && typeof st.errorStats === "object") ? st.errorStats : {};
+    st.logs = Array.isArray(st.logs) ? st.logs : [];
+    st.feed = Array.isArray(st.feed) ? st.feed : [];
+    return st;
+  }
+
   function loadLocal(room) {
     const r = cleanRoom(room);
     try {
       const raw = localStorage.getItem(LS_ROOM_PREFIX + r);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (parsed && parsed.version === 2) return parsed;
+        if (parsed && parsed.version === 2) return normalizeState(parsed);
       }
     } catch (e) {}
-    const fresh = createRoomState(r, 1, 33, null);
+    const fresh = createRoomState(r, 1, 35, null);
     saveLocal(fresh);
     return fresh;
   }
@@ -386,45 +473,57 @@ const OverpassNet = (function () {
     return "Sinal suspeito rastreado nos setores " + CLAN_NAMES[pair[0]] + " ou " + CLAN_NAMES[pair[1]];
   }
 
+  function ensurePlayerInState(st, pid, profileData, quiet) {
+    const cleanPid = String(pid || "").slice(0, 36);
+    if (!cleanPid) return null;
+    const prof = (profileData && typeof profileData === "object") ? profileData : {};
+    let p = st.players[cleanPid];
+    if (p) {
+      if (prof.nome || prof.n) p.n = String(prof.nome || prof.n).slice(0, 26);
+      if (prof.classe || prof.cls) p.cls = prof.classe || prof.cls;
+      if (prof.custom) p.custom = prof.custom;
+      if (prof.modoAee !== undefined || prof.aee !== undefined) p.aee = !!(prof.modoAee != null ? prof.modoAee : prof.aee);
+      return p;
+    }
+    const preferredCla = (prof.cla && CLAN_NAMES[prof.cla] && canSelectClan(st, cleanPid, prof.cla))
+      ? prof.cla
+      : pickSmallestClan(st, null);
+    p = {
+      id: cleanPid,
+      n: String(prof.nome || prof.n || "Tripulante").slice(0, 26),
+      cla: preferredCla,
+      cls: prof.classe || prof.cls || "STRIKER",
+      custom: prof.custom || { visor: "cyan", hat: "visor", trail: "plasma" },
+      aee: !!(prof.modoAee != null ? prof.modoAee : prof.aee),
+      pts: 0, campPts: 0, ok: 0, tot: 0, cmb: 0, tasksDone: 0, campTasks: 0,
+      eng: 30, sup: 0,
+      sabProgress: 0, sabCharges: 0, lastSabAt: 0, sabUsed: 0,
+      sabReceived: 0, immuneUntil: 0, debuff: null,
+      detCooldownUntil: 0, unmasks: 0, paintHits: 0, badges: []
+    };
+    st.players[cleanPid] = p;
+    if (!quiet) addFeed(st, "join", p.n + " conectou na Estação (Equipe " + CLAN_NAMES[preferredCla] + ").", preferredCla);
+    return p;
+  }
+
   function applyActionOnState(st, action) {
+    normalizeState(st);
     const now = Date.now();
     housekeep(st, now);
-    if (!st.rules) st.rules = defaultRules();
     const type = action.type;
 
     if (type === "JOIN_LOBBY") {
       const pid = String(action.alunoId || "").slice(0, 36);
       if (!pid) return { ok: false, erro: "ID ausente." };
-      const existing = st.players[pid];
-      if (existing) {
-        existing.n = String(action.nome || existing.n).slice(0, 26);
-        existing.cls = action.classe || existing.cls;
-        existing.custom = action.custom || existing.custom;
-        existing.aee = !!action.modoAee;
-      } else {
-        const autoCla = pickSmallestClan(st, null);
-        st.players[pid] = {
-          id: pid,
-          n: String(action.nome || "Tripulante").slice(0, 26),
-          cla: autoCla,
-          cls: action.classe || "STRIKER",
-          custom: action.custom || { visor: "cyan", hat: "visor", trail: "plasma" },
-          aee: !!action.modoAee,
-          pts: 0, campPts: 0, ok: 0, tot: 0, cmb: 0, tasksDone: 0, campTasks: 0,
-          eng: 30, sup: 0,
-          sabProgress: 0, sabCharges: 0, lastSabAt: 0, sabUsed: 0,
-          sabReceived: 0, immuneUntil: 0, debuff: null,
-          detCooldownUntil: 0, unmasks: 0, paintHits: 0, badges: []
-        };
-        addFeed(st, "join", st.players[pid].n + " conectou na Estação (Equipe " + CLAN_NAMES[autoCla] + ").", autoCla);
-      }
+      ensurePlayerInState(st, pid, action, false);
       if (st.status === "LOBBY") recalcGoals(st);
       return { ok: true };
     }
 
     if (type === "CHOOSE_CLAN") {
       if (st.status !== "LOBBY") return { ok: false, erro: "As equipes já foram travadas para esta partida!" };
-      const p = st.players[action.alunoId];
+      let p = st.players[action.alunoId];
+      if (!p && action.profile) p = ensurePlayerInState(st, action.alunoId, action.profile, false);
       if (!p || !CLAN_NAMES[action.cla]) return { ok: false, erro: "Tripulante ou equipe inválida." };
       if (!canSelectClan(st, p.id, action.cla)) {
         const cap = getTeamCap(st, false);
@@ -443,7 +542,11 @@ const OverpassNet = (function () {
     }
 
     if (type === "SUBMIT_TASK") {
-      const p = st.players[action.alunoId];
+      let p = st.players[action.alunoId];
+      if (!p && action.profile) {
+        p = ensurePlayerInState(st, action.alunoId, action.profile, false);
+        recalcGoals(st);
+      }
       if (!p || st.status !== "ACTIVE") return { ok: false, erro: "A partida não está em andamento." };
       const clan = st.clans[p.cla];
       p.tot++;
@@ -524,7 +627,8 @@ const OverpassNet = (function () {
     }
 
     if (type === "USE_SABOTAGE") {
-      const author = st.players[action.alunoId];
+      let author = st.players[action.alunoId];
+      if (!author && action.profile) author = ensurePlayerInState(st, action.alunoId, action.profile, false);
       if (!author || st.status !== "ACTIVE") return { ok: false, erro: "A partida não está ativa." };
       if ((author.sabCharges || 0) < 1) return { ok: false, erro: "Sem Poder de Sabotagem disponível." };
 
@@ -606,7 +710,8 @@ const OverpassNet = (function () {
     }
 
     if (type === "INVESTIGATE_CASE") {
-      const det = st.players[action.alunoId];
+      let det = st.players[action.alunoId];
+      if (!det && action.profile) det = ensurePlayerInState(st, action.alunoId, action.profile, false);
       if (!det || st.status !== "ACTIVE") return { ok: false, erro: "Partida inativa." };
       if (det.detCooldownUntil && now < det.detCooldownUntil) {
         return { ok: false, erro: "Aguarde o cooldown investigativo terminar." };
@@ -666,7 +771,8 @@ const OverpassNet = (function () {
     }
 
     if (type === "USE_SUPPORT") {
-      const p = st.players[action.alunoId];
+      let p = st.players[action.alunoId];
+      if (!p && action.profile) p = ensurePlayerInState(st, action.alunoId, action.profile, false);
       if (!p || st.status !== "ACTIVE") return { ok: false };
       const clan = st.clans[p.cla];
       if (action.kind === "ESCUDO" && p.eng >= 80) {
@@ -683,7 +789,8 @@ const OverpassNet = (function () {
 
     if (type === "PAINT_SPLAT") {
       // ESTRITAMENTE RECREATIVO — zero impacto em p.pts, clan.score, campPts ou NotaSugerida!
-      const p = st.players[action.alunoId];
+      let p = st.players[action.alunoId];
+      if (!p && action.profile) p = ensurePlayerInState(st, action.alunoId, action.profile, true);
       if (!p || st.status !== "PAINTBALL") return { ok: false };
       const hits = Math.max(1, Math.min(5, Number(action.hits) || 1));
       p.paintHits = (p.paintHits || 0) + hits;
@@ -724,6 +831,11 @@ const OverpassNet = (function () {
         addFeed(st, "sys", "Professor adicionou +" + (action.deltaMin || 2) + " min ao relógio da Estação.", null);
       } else if (cmd === "START_MATCH") {
         if (action.autoBalance) runAutoBalance(st);
+        if (st.status === "VICTORY" || st.status === "DEFEAT" || calcRemaining(st, now) <= 60) {
+          st.timer.remainingSec = Math.max(180, st.timer.durationSec || 2100);
+          st.climax = false;
+          st.station.furyActive = false;
+        }
         recalcGoals(st);
         st.status = "ACTIVE";
         st.projectedQuestionId = null;
@@ -790,6 +902,7 @@ const OverpassNet = (function () {
      Projeção Pública Sanitizada (NUNCA expõe authorId/authorName aberto!)
      ------------------------------------------------------------------ */
   function buildPublicBase(st, now) {
+    normalizeState(st);
     housekeep(st, now);
     const playersArr = Object.keys(st.players || {}).map(function (k) { return st.players[k]; });
     const rosterByClan = { VORTICE: [], ECLIPSE: [], FORJA: [], RAIJIN: [] };
@@ -854,12 +967,34 @@ const OverpassNet = (function () {
     };
   }
 
+  function normalizePublicSnap(pub) {
+    if (!pub || typeof pub !== "object") return null;
+    const out = Object.assign({}, pub);
+    out.rules = Object.assign(defaultRules(), out.rules || {});
+    out.clans = out.clans || {};
+    out.rosterByClan = out.rosterByClan || {};
+    CLANS.forEach(function (cid) {
+      if (!out.clans[cid]) {
+        out.clans[cid] = { id: cid, nome: CLAN_NAMES[cid], stability: 0, tasksDone: 0, tasksGoal: 18, score: 0, shields: 0, sabDealt: 0, unmasks: 0, paintSplats: 0 };
+      }
+      if (!Array.isArray(out.rosterByClan[cid])) out.rosterByClan[cid] = [];
+    });
+    out.publicPlayers = (out.publicPlayers && typeof out.publicPlayers === "object") ? out.publicPlayers : {};
+    out.openCasesByClan = (out.openCasesByClan && typeof out.openCasesByClan === "object") ? out.openCasesByClan : {};
+    out.revealedCases = Array.isArray(out.revealedCases) ? out.revealedCases : [];
+    out.topPlayers = Array.isArray(out.topPlayers) ? out.topPlayers : [];
+    out.errorStats = (out.errorStats && typeof out.errorStats === "object") ? out.errorStats : {};
+    out.feed = Array.isArray(out.feed) ? out.feed : [];
+    out.teamCap = Math.max(1, Number(out.teamCap) || 1);
+    return out;
+  }
+
   function decorateForViewer(pubBase, viewerId) {
-    if (!pubBase) return null;
-    const snap = Object.assign({}, pubBase);
-    const me = (viewerId && pubBase.publicPlayers && pubBase.publicPlayers[viewerId]) || null;
+    const snap = normalizePublicSnap(pubBase);
+    if (!snap) return null;
+    const me = (viewerId && snap.publicPlayers && snap.publicPlayers[viewerId]) || null;
     snap.me = me;
-    snap.myClanCase = (me && pubBase.openCasesByClan && pubBase.openCasesByClan[me.cla]) || null;
+    snap.myClanCase = (me && snap.openCasesByClan && snap.openCasesByClan[me.cla]) || null;
     return snap;
   }
 
@@ -942,6 +1077,7 @@ const OverpassNet = (function () {
     if (res.ok) {
       const saved = await res.json();
       if (saved && saved.version === 2 && saved.sala === room) {
+        normalizeState(saved);
         if ((saved.status === "ACTIVE" || saved.status === "PAINTBALL") && saved.timer && saved.timer.remainingSec > 0) {
           saved.timer.startedAt = Date.now();
         }
@@ -1011,8 +1147,10 @@ const OverpassNet = (function () {
   }
 
   async function pollHostInbox() {
-    if (role !== "host" || !state || !fbCfg.dbUrl || !fbCfg.apiKey) return;
+    if (role !== "host" || !state || !fbCfg.dbUrl || !fbCfg.apiKey || pollingInbox) return;
+    pollingInbox = true;
     try {
+      if (hostReadyPromise) await hostReadyPromise;
       const token = await ensureHostIdToken();
       const base = trimSlash(fbCfg.dbUrl);
       const r = await fetch(base + "/rooms/" + currentRoom + "/inbox.json?auth=" + encodeURIComponent(token));
@@ -1032,6 +1170,7 @@ const OverpassNet = (function () {
       if (!batch.length) return;
       batch.sort(function (a, b) { return a.ts - b.ts; });
 
+      normalizeState(state);
       let mutated = false;
       for (let i = 0; i < batch.length; i++) {
         const item = batch[i];
@@ -1039,15 +1178,23 @@ const OverpassNet = (function () {
         if (!processedMsgIds[key]) {
           processedMsgIds[key] = Date.now();
           const act = Object.assign({}, item.action, { alunoId: item.aid });
-          applyActionOnState(state, act);
-          mutated = true;
+          try {
+            applyActionOnState(state, act);
+            mutated = true;
+          } catch (actErr) {
+            console.warn("[Overpass Host action]", act.type, actErr);
+          }
         }
         fetch(base + "/rooms/" + currentRoom + "/inbox/" + encodeURIComponent(item.aid) + "/" + encodeURIComponent(item.mid) + ".json?auth=" + encodeURIComponent(token), {
           method: "DELETE"
         }).catch(function () {});
       }
       if (mutated) scheduleHostBroadcast(false);
-    } catch (e) {}
+    } catch (e) {
+      console.warn("[Overpass pollHostInbox]", e);
+    } finally {
+      pollingInbox = false;
+    }
   }
 
   /* ------------------------------------------------------------------
@@ -1074,10 +1221,14 @@ const OverpassNet = (function () {
 
     if (hostPersistTimer) clearInterval(hostPersistTimer);
     if (hostInboxTimer) clearInterval(hostInboxTimer);
+    hostReadyPromise = null;
 
     if (fbCfg.dbUrl && fbCfg.apiKey) {
-      claimHostAndResumeRoom(currentRoom).catch(function () {});
-      hostInboxTimer = setInterval(pollHostInbox, 900);
+      hostReadyPromise = claimHostAndResumeRoom(currentRoom).catch(function (e) {
+        console.warn("[Overpass claimHost]", e);
+        return false;
+      });
+      hostInboxTimer = setInterval(pollHostInbox, 800);
       // Persiste estado completo no Firebase a cada 4 segundos (Condição 2!)
       hostPersistTimer = setInterval(function () {
         if (!state) return;
@@ -1092,40 +1243,33 @@ const OverpassNet = (function () {
     return decorateForViewer(buildPublicBase(state, Date.now()), null);
   }
 
-  async function ensureClientClaim(room, alunoId) {
+  function ensureClientClaim(room, alunoId) {
     const key = room + "::" + alunoId;
-    if (claimedRooms[key] || !fbCfg.dbUrl) return;
-    claimedRooms[key] = true;
-    try {
-      await fetch(trimSlash(fbCfg.dbUrl) + "/rooms/" + room + "/claims/" + encodeURIComponent(alunoId) + ".json", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(clientSecret)
-      });
-    } catch (e) {}
+    if (!fbCfg.dbUrl || !alunoId) return Promise.resolve(false);
+    if (claimPromises[key]) return claimPromises[key];
+    claimPromises[key] = (async function () {
+      try {
+        const r = await fetch(trimSlash(fbCfg.dbUrl) + "/rooms/" + room + "/claims/" + encodeURIComponent(alunoId) + ".json", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(clientSecret)
+        });
+        return r.ok || r.status === 401;
+      } catch (e) {
+        delete claimPromises[key];
+        return false;
+      }
+    })();
+    return claimPromises[key];
   }
 
   function startClientRemoteSync() {
     if (clientSse) { try { clientSse.close(); } catch (e) {} clientSse = null; }
     if (clientPollTimer) { clearInterval(clientPollTimer); clientPollTimer = null; }
+    clientPullNowFn = null;
     if (!fbCfg.dbUrl) return;
 
     const url = trimSlash(fbCfg.dbUrl) + "/rooms/" + currentRoom + "/public.json";
-    if (typeof EventSource !== "undefined") {
-      try {
-        clientSse = new EventSource(url);
-        clientSse.addEventListener("put", function (ev) {
-          try {
-            const msg = JSON.parse(ev.data);
-            if (msg && msg.path === "/" && msg.data && msg.data.sala) {
-              remotePublicSnap = msg.data;
-              notifyListeners();
-            }
-          } catch (e) {}
-        });
-      } catch (e) {}
-    }
-
     const pullOnce = function () {
       fetch(url)
         .then(function (r) { return r.ok ? r.json() : null; })
@@ -1136,14 +1280,34 @@ const OverpassNet = (function () {
           }
         }).catch(function () {});
     };
+    clientPullNowFn = pullOnce;
+
+    if (typeof EventSource !== "undefined") {
+      try {
+        clientSse = new EventSource(url);
+        clientSse.addEventListener("put", function (ev) {
+          try {
+            const msg = JSON.parse(ev.data);
+            if (msg && msg.path === "/" && msg.data && msg.data.sala) {
+              remotePublicSnap = msg.data;
+              notifyListeners();
+            } else if (msg && msg.path && msg.path !== "/") {
+              pullOnce();
+            }
+          } catch (e) {}
+        });
+      } catch (e) {}
+    }
+
     pullOnce();
-    clientPollTimer = setInterval(pullOnce, 2400);
+    clientPollTimer = setInterval(pullOnce, 1600);
   }
 
   function initClient(room, alunoId, onUpdate) {
     role = "client";
     currentRoom = cleanRoom(room);
     myId = alunoId;
+    remotePublicSnap = null;
     state = loadLocal(currentRoom);
     if (onUpdate && listeners.indexOf(onUpdate) === -1) listeners.push(onUpdate);
 
@@ -1171,14 +1335,14 @@ const OverpassNet = (function () {
     if (role === "host") {
       if (!state || state.sala !== currentRoom) state = loadLocal(currentRoom);
       const res = applyActionOnState(state, action);
-      const critical = action.type === "HOST_CMD";
+      const critical = action.type === "HOST_CMD" || action.type === "AUTO_BALANCE";
       scheduleHostBroadcast(critical);
       const snap = decorateForViewer(buildPublicBase(state, Date.now()), myId);
       if (cb) cb(res, snap);
       return;
     }
 
-    // 2. Se sou Cliente com Firebase configurado: gravo SOMENTE na minha própria fila /inbox/$alunoId/$msgId
+    // 2. Se sou Cliente com Firebase configurado: aguardo claim write-once e gravo em /inbox/$alunoId/$msgId
     if (fbCfg.dbUrl && myId) {
       ensureClientClaim(currentRoom, myId).then(function () {
         const msgId = "M_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7);
@@ -1194,7 +1358,15 @@ const OverpassNet = (function () {
           body: JSON.stringify(body)
         });
       }).then(function (r) {
-        if (cb) cb({ ok: r.ok });
+        if (r && r.status === 401) {
+          console.warn("[Overpass dispatch] HTTP 401 no /inbox — claim anterior divergente.");
+          if (cb) cb({ ok: false, authMismatch: true, erro: "Sessão desatualizada — reconectando..." });
+          return;
+        }
+        if (r && r.ok && clientPullNowFn) {
+          setTimeout(clientPullNowFn, 950);
+        }
+        if (cb) cb({ ok: !!(r && r.ok), status: r ? r.status : 0, erro: (r && r.ok) ? null : ("Erro HTTP " + (r ? r.status : 0)) });
       }).catch(function () {
         if (cb) cb({ ok: false, erro: "Falha de envio na rede." });
       });
@@ -1349,7 +1521,9 @@ const OverpassNet = (function () {
   }
 
   function setConfig(partial) {
+    const prevUrl = fbCfg.dbUrl;
     fbCfg = Object.assign(fbCfg, partial || {});
+    if (fbCfg.dbUrl !== prevUrl) claimPromises = {};
     try { localStorage.setItem(LS_CFG_KEY, JSON.stringify(fbCfg)); } catch (e) {}
   }
 
