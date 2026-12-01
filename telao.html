@@ -1,0 +1,658 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Telão Central — Estação em Crise (Operação Overpass)</title>
+  <link rel="stylesheet" href="css/overpass.css">
+</head>
+<body>
+  <canvas id="fxCanvas"></canvas>
+
+  <div class="telao-shell">
+    <!-- BARRA DE COMANDO DO TELÃO CENTRAL -->
+    <header class="panel telao-topbar">
+      <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+        <div>
+          <div style="display:flex; align-items:center; gap:6px;">
+            <span class="hero-kicker" style="font-size:10px;">ESTAÇÃO REMI-IX // TELÃO CENTRAL</span>
+            <span id="cloudResumeBadge" class="badge badge-green" style="display:none; font-size:10px;">☁️ Retomada do Firebase</span>
+          </div>
+          <div style="display:flex; gap:6px; margin-top:2px;">
+            <select id="selSala" class="input-neon" style="width:auto; padding:4px 8px; font-size:12.5px;">
+              <option value="9A">Sala 9A</option>
+              <option value="9B">Sala 9B</option>
+              <option value="9C">Sala 9C</option>
+              <option value="9D">Sala 9D</option>
+              <option value="DEMO">Sala DEMO</option>
+            </select>
+            <select id="selEpisodio" class="input-neon" style="width:auto; padding:4px 8px; font-size:12.5px;"></select>
+          </div>
+        </div>
+      </div>
+
+      <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
+        <button type="button" class="btn btn-sm timer-preset" data-min="30">30m</button>
+        <button type="button" class="btn btn-sm timer-preset btn-primary" data-min="35">35m</button>
+        <button type="button" class="btn btn-sm timer-preset" data-min="40">40m</button>
+        <button type="button" id="btnAddTime" class="btn btn-sm" title="Adicionar +2 minutos">+2m</button>
+        <button type="button" id="btnAutoBalance" class="btn btn-sm" title="Redistribuir igualmente nas 4 equipes">⚖️ Balancear</button>
+        <button type="button" id="btnStartMatch" class="btn btn-green btn-sm">▶ INICIAR</button>
+        <button type="button" id="btnAccelerate" class="btn btn-sm" style="border-color:var(--danger); color:var(--danger);" title="Antecipa para os 3 minutos finais de Clímax">⏩ Acelerar Final</button>
+        <button type="button" id="btnPause" class="btn btn-gold btn-sm">Pausar</button>
+        <button type="button" id="btnRules" class="btn btn-sm" title="Calibrar regras da turma">⚙️ Regras</button>
+      </div>
+
+      <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
+        <button type="button" id="btnPaintball" class="btn btn-magenta btn-sm" title="Rodada opcional recreativa sem nota (2m30s)">🎨 Paintball (Sem Nota)</button>
+        <button type="button" id="btnSimBots" class="btn btn-sm">Simular 36</button>
+        <button type="button" id="btnMusic" class="btn btn-sm btn-primary">🎵 Música: OFF</button>
+        <input type="range" id="rngMusicVol" min="0.02" max="0.25" step="0.01" value="0.09" title="Volume da Música Central" style="width:58px; accent-color:var(--cyan);">
+        <button type="button" id="btnModoSol" class="btn btn-sm">Modo Sol</button>
+        <button type="button" id="btnCloudCfg" class="btn btn-sm">Rede / Sheets</button>
+        <button type="button" id="btnCsv" class="btn btn-sm">CSV</button>
+        <button type="button" id="btnReset" class="btn btn-sm" style="color:var(--danger); border-color:var(--danger);">Resetar</button>
+      </div>
+    </header>
+
+    <!-- PALCO COMPETITIVO 3 COLUNAS (16:9 ZERO SCROLL) -->
+    <main class="telao-stage">
+      <!-- COLUNA ESQUERDA: ESTABILIDADE DAS 4 EQUIPES + MVPs -->
+      <section class="telao-col">
+        <div class="panel" style="flex:1.7; display:flex; flex-direction:column; min-height:0;">
+          <div class="panel-header">
+            <span>ESTABILIDADE &amp; PLACAR DAS EQUIPES</span>
+            <span class="badge badge-cyan" id="onlineBadge">0 no Lobby</span>
+          </div>
+          <div id="teamsBoard" style="padding:8px; display:flex; flex-direction:column; gap:5px; overflow-y:auto;"></div>
+        </div>
+
+        <div class="panel" style="flex:0.7; display:flex; flex-direction:column; min-height:0;">
+          <div class="panel-header">
+            <span>DESTAQUES (TASKS &amp; DETETIVES)</span>
+          </div>
+          <div id="mvpList" style="padding:8px 10px; display:flex; flex-direction:column; gap:5px; overflow-y:auto; font-size:12px;"></div>
+        </div>
+      </section>
+
+      <!-- COLUNA CENTRAL: AMEAÇA IMINENTE + MURAL DOS DETETIVES -->
+      <section class="panel boss-arena-panel">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px;">
+          <div>
+            <div class="hero-kicker" id="centerKicker">ESTAÇÃO REMI-IX · SETOR 1</div>
+            <h1 id="centerTitle" style="font-size:24px; line-height:1.12; margin-top:2px;">Colapso do Reator Exponencial</h1>
+            <div id="centerSub" style="font-size:12.5px; color:var(--ink-muted); margin-top:3px;"></div>
+          </div>
+          <div style="text-align:right; flex-shrink:0;">
+            <div style="font-size:10.5px; font-weight:700; color:var(--ink-muted);">AMEAÇA IMINENTE</div>
+            <div id="centerTimer" class="timer-val" style="font-size:36px; font-weight:800; line-height:1; color:var(--cyan);">35:00</div>
+            <div style="display:flex; gap:5px; justify-content:flex-end; align-items:center; margin-top:4px;">
+              <span id="centerClimaxBadge" class="climax-badge" style="display:none;">🚨 CLÍMAX 1,5×</span>
+              <span id="centerStatusBadge" class="badge badge-cyan">LOBBY ABERTO</span>
+            </div>
+          </div>
+        </div>
+
+        <div id="centerProgressZone" style="margin-top:8px;"></div>
+
+        <div class="boss-svg-stage" id="centerStage">
+          <canvas id="telao3dCanvas" class="telao-3d-bg"></canvas>
+          <div id="bossSvgHost"></div>
+        </div>
+
+        <div id="centerFooterBanner"></div>
+      </section>
+
+      <!-- COLUNA DIREITA: FEED PÚBLICO SEM SPOILER + RAIO-X COM PROJETAR -->
+      <section class="telao-col">
+        <div class="panel" style="flex:1.15; display:flex; flex-direction:column; min-height:0;">
+          <div class="panel-header">
+            <span>RADAR DA ESTAÇÃO (SEM SPOILER)</span>
+            <span style="color:var(--green); font-size:11px;">● AO VIVO</span>
+          </div>
+          <div id="telaoFeed" class="feed-list" style="padding:10px; max-height:none; flex:1;"></div>
+        </div>
+
+        <div class="panel" style="flex:0.95; display:flex; flex-direction:column; min-height:0;">
+          <div class="panel-header">
+            <span>RAIO-X DE ERROS (PROJETAR)</span>
+            <span class="badge badge-green" id="accBadge">—</span>
+          </div>
+          <div id="raioxList" style="padding:8px 10px; display:flex; flex-direction:column; gap:6px; overflow-y:auto; font-size:12px;"></div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="panel telao-bottombar">
+      <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+        <button type="button" id="btnChaos" class="btn btn-magenta btn-sm">⚡ Sobrecarga (2× Pontos · 60s)</button>
+        <span id="footerRulesTxt" style="font-size:12px; color:var(--ink-muted);">Regra ativa: 2 Tasks = 1 Sabotagem · CD 25s · 1 tentativa Detetive</span>
+      </div>
+      <div style="display:flex; align-items:center; gap:8px;">
+        <span style="font-size:12px; color:var(--ink-muted);">Sala: <strong style="color:var(--cyan);" id="footerRoom">9A</strong> · Somente Telão tem música</span>
+        <button type="button" id="btnFinish" class="btn btn-gold btn-sm">ENCERRAR &amp; PÓDIO</button>
+      </div>
+    </footer>
+  </div>
+
+  <!-- MODAL CALIBRAR REGRAS -->
+  <div id="modalRules" class="overlay-backdrop" style="display:none;">
+    <div class="overlay-card" style="max-width:520px;">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <span class="badge badge-gold">CALIBRAR REGRAS DA PARTIDA</span>
+        <button type="button" id="btnCloseRules" class="btn btn-sm">Fechar</button>
+      </div>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:14px;">
+        <div>
+          <label style="font-size:12px; font-weight:700; color:var(--ink-muted);">Tasks por Sabotagem (1–6)</label>
+          <input id="inpRuleTasks" class="input-neon" type="number" min="1" max="6" value="2">
+        </div>
+        <div>
+          <label style="font-size:12px; font-weight:700; color:var(--ink-muted);">Cooldown Sabotagem (10–90s)</label>
+          <input id="inpRuleCd" class="input-neon" type="number" min="10" max="90" value="25">
+        </div>
+        <div>
+          <label style="font-size:12px; font-weight:700; color:var(--ink-muted);">Máx. Poderes Guardados (1–4)</label>
+          <input id="inpRuleMax" class="input-neon" type="number" min="1" max="4" value="2">
+        </div>
+        <div>
+          <label style="font-size:12px; font-weight:700; color:var(--ink-muted);">Tentativas Detetive/Caso (1–3)</label>
+          <input id="inpRuleDet" class="input-neon" type="number" min="1" max="3" value="1">
+        </div>
+      </div>
+      <div style="margin-top:16px; display:flex; justify-content:flex-end; gap:8px;">
+        <button type="button" id="btnSaveRules" class="btn btn-primary">Aplicar Regras Agora</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL PROJETAR QUESTÃO DO RAIO-X -->
+  <div id="modalProjectQ" class="overlay-backdrop" style="display:none;">
+    <div class="overlay-card">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <span class="badge badge-gold">📺 PROJEÇÃO DE RAIO-X — CORREÇÃO COM A TURMA</span>
+        <button type="button" id="btnCloseProjectQ" class="btn btn-primary btn-sm">Fechar e Retomar Partida</button>
+      </div>
+      <div id="projectQBody" style="margin-top:14px;"></div>
+    </div>
+  </div>
+
+  <!-- MODAL REDE / FIREBASE SPARK + TESTE ESCOLAR + SHEETS -->
+  <div id="modalNet" class="overlay-backdrop" style="display:none;">
+    <div class="overlay-card">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <span class="badge badge-cyan">CONEXÃO FIREBASE SPARK, DIAGNÓSTICO ESCOLAR &amp; SHEETS</span>
+        <button type="button" id="btnCloseNet" class="btn btn-sm">Fechar</button>
+      </div>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:12px;">
+        <div>
+          <label style="font-size:11.5px; font-weight:700; color:var(--ink-muted);">Database URL (Firebase RTDB)</label>
+          <input id="inpFbUrl" class="input-neon" type="url" placeholder="https://seu-projeto-default-rtdb.firebaseio.com" style="font-size:13px; padding:8px;">
+        </div>
+        <div>
+          <label style="font-size:11.5px; font-weight:700; color:var(--ink-muted);">Web API Key (Somente neste Telão)</label>
+          <input id="inpFbKey" class="input-neon" type="text" placeholder="AIzaSy..." style="font-size:13px; padding:8px;">
+        </div>
+        <div>
+          <label style="font-size:11.5px; font-weight:700; color:var(--ink-muted);">PIN do Professor (Host)</label>
+          <input id="inpProfPin" class="input-neon" type="password" value="REMI2026" style="font-size:13px; padding:8px;">
+        </div>
+        <div>
+          <label style="font-size:11.5px; font-weight:700; color:var(--ink-muted);">URL do Apps Script / Code.gs (Opcional)</label>
+          <input id="inpSheetsUrl" class="input-neon" type="url" placeholder="https://script.google.com/macros/s/.../exec" style="font-size:13px; padding:8px;">
+        </div>
+      </div>
+      <div id="netDiagOut" class="diag-list"></div>
+      <div style="margin-top:14px; display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <button type="button" id="btnDiagNet" class="btn btn-gold btn-sm">🩺 Testar Rede Escolar (5s)</button>
+          <button type="button" id="btnPullSheets" class="btn btn-sm">📥 Puxar Questões</button>
+          <button type="button" id="btnPushSheets" class="btn btn-sm">📤 Enviar Relatório</button>
+        </div>
+        <button type="button" id="btnSaveNet" class="btn btn-primary btn-sm">Salvar e Copiar Link dos Alunos</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="js/assets.js"></script>
+  <script src="js/bank.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/engine3d.js"></script>
+  <script src="js/net.js"></script>
+  <script>
+    (function () {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("fb")) OverpassNet.setFirebaseUrl(params.get("fb"));
+
+      let sala = (params.get("sala") || "9A").toUpperCase();
+      let snapNow = null;
+      let prevTasks = 0;
+      let botTimer = null;
+
+      function esc(s) {
+        return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+      }
+      function fmt(sec) {
+        const s = Math.max(0, Math.floor(sec || 0));
+        return String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
+      }
+
+      function init() {
+        const selSala = document.getElementById("selSala");
+        selSala.value = sala;
+        document.getElementById("footerRoom").textContent = sala;
+        selSala.onchange = function () {
+          sala = this.value;
+          document.getElementById("footerRoom").textContent = sala;
+          OverpassNet.initHost(sala, render);
+        };
+
+        const selEp = document.getElementById("selEpisodio");
+        selEp.innerHTML = OVERPASS_BANK.episodios.map(function (ep) {
+          return `<option value="${ep.numero}">Aula ${ep.numero}: ${esc(ep.titulo)} (${esc(ep.periodo)})</option>`;
+        }).join("");
+        selEp.onchange = function () {
+          OverpassNet.dispatch({ type: "HOST_CMD", cmd: "SELECT_EPISODE", episodio: Number(this.value) });
+        };
+
+        document.querySelectorAll(".timer-preset").forEach(function (b) {
+          b.onclick = function () {
+            document.querySelectorAll(".timer-preset").forEach(function (x) { x.classList.remove("btn-primary"); });
+            b.classList.add("btn-primary");
+            OverpassNet.dispatch({ type: "HOST_CMD", cmd: "SET_TIMER", duracaoMin: Number(b.getAttribute("data-min")) });
+          };
+        });
+
+        document.getElementById("btnAddTime").onclick = function () {
+          OverpassNet.dispatch({ type: "HOST_CMD", cmd: "ADD_TIME", deltaMin: 2 });
+        };
+
+        document.getElementById("btnAutoBalance").onclick = function () {
+          OverpassNet.dispatch({ type: "AUTO_BALANCE" });
+        };
+
+        document.getElementById("btnStartMatch").onclick = function () {
+          TelaoMusic.setMood("mission");
+          OverpassNet.dispatch({ type: "HOST_CMD", cmd: "START_MATCH" });
+        };
+
+        document.getElementById("btnAccelerate").onclick = function () {
+          OverpassNet.dispatch({ type: "HOST_CMD", cmd: "ACCELERATE_CLIMAX" });
+        };
+
+        document.getElementById("btnPaintball").onclick = function () {
+          TelaoMusic.setMood("paintball");
+          OverpassFX.victoryBurst();
+          OverpassNet.dispatch({ type: "HOST_CMD", cmd: "START_PAINTBALL", duracaoSeg: 150 });
+        };
+
+        document.getElementById("btnPause").onclick = function () {
+          OverpassNet.dispatch({ type: "HOST_CMD", cmd: "TOGGLE_PAUSE" });
+        };
+
+        document.getElementById("btnChaos").onclick = function () {
+          OverpassNet.dispatch({ type: "HOST_CMD", cmd: "TRIGGER_CHAOS" });
+        };
+
+        document.getElementById("btnFinish").onclick = function () {
+          OverpassFX.victoryBurst();
+          OverpassNet.dispatch({ type: "HOST_CMD", cmd: "FINISH_MATCH" });
+        };
+
+        document.getElementById("btnMusic").onclick = function () {
+          const on = TelaoMusic.toggle();
+          this.textContent = on ? "🎵 Música: ON" : "🎵 Música: OFF";
+          this.classList.toggle("btn-green", on);
+        };
+        document.getElementById("rngMusicVol").oninput = function () {
+          TelaoMusic.setVolume(this.value);
+        };
+
+        document.getElementById("btnModoSol").onclick = function () {
+          const cur = document.documentElement.getAttribute("data-projector-light") === "true";
+          document.documentElement.setAttribute("data-projector-light", cur ? "false" : "true");
+          this.textContent = cur ? "Modo Sol" : "Modo Neon";
+        };
+
+        document.getElementById("btnCsv").onclick = function () {
+          OverpassNet.exportCsv(sala);
+        };
+
+        // Modal Calibrar Regras
+        document.getElementById("btnRules").onclick = function () {
+          const r = (snapNow && snapNow.rules) || { tasksPerSab: 2, sabCooldownSec: 25, maxSabCharges: 2, detAttempts: 1 };
+          document.getElementById("inpRuleTasks").value = r.tasksPerSab;
+          document.getElementById("inpRuleCd").value = r.sabCooldownSec;
+          document.getElementById("inpRuleMax").value = r.maxSabCharges;
+          document.getElementById("inpRuleDet").value = r.detAttempts;
+          document.getElementById("modalRules").style.display = "flex";
+        };
+        document.getElementById("btnCloseRules").onclick = function () {
+          document.getElementById("modalRules").style.display = "none";
+        };
+        document.getElementById("btnSaveRules").onclick = function () {
+          OverpassNet.dispatch({
+            type: "HOST_CMD",
+            cmd: "UPDATE_RULES",
+            rules: {
+              tasksPerSab: Number(document.getElementById("inpRuleTasks").value),
+              sabCooldownSec: Number(document.getElementById("inpRuleCd").value),
+              maxSabCharges: Number(document.getElementById("inpRuleMax").value),
+              detAttempts: Number(document.getElementById("inpRuleDet").value)
+            }
+          });
+          document.getElementById("modalRules").style.display = "none";
+        };
+
+        // Modal Projetar Questão
+        document.getElementById("btnCloseProjectQ").onclick = function () {
+          document.getElementById("modalProjectQ").style.display = "none";
+          OverpassNet.dispatch({ type: "HOST_CMD", cmd: "PROJECT_QUESTION", questaoId: null });
+          if (snapNow && snapNow.status === "PAUSED_BOARD") {
+            OverpassNet.dispatch({ type: "HOST_CMD", cmd: "TOGGLE_PAUSE" });
+          }
+        };
+
+        // Modal Rede / Diagnóstico / Sheets
+        document.getElementById("btnCloudCfg").onclick = function () {
+          const cfg = OverpassNet.getConfig();
+          document.getElementById("inpFbUrl").value = cfg.dbUrl || "";
+          document.getElementById("inpFbKey").value = cfg.apiKey || "";
+          document.getElementById("inpProfPin").value = cfg.profPin || "REMI2026";
+          document.getElementById("inpSheetsUrl").value = cfg.sheetsUrl || "";
+          document.getElementById("modalNet").style.display = "flex";
+        };
+        document.getElementById("btnCloseNet").onclick = function () {
+          document.getElementById("modalNet").style.display = "none";
+        };
+        document.getElementById("btnSaveNet").onclick = function () {
+          const u = document.getElementById("inpFbUrl").value.trim().replace(/\/+$/, "");
+          OverpassNet.setConfig({
+            dbUrl: u,
+            apiKey: document.getElementById("inpFbKey").value.trim(),
+            profPin: document.getElementById("inpProfPin").value.trim() || "REMI2026",
+            sheetsUrl: document.getElementById("inpSheetsUrl").value.trim()
+          });
+          OverpassNet.initHost(sala, render);
+          const studentUrl = window.location.origin + window.location.pathname.replace("telao.html", "index.html") + "?sala=" + sala + (u ? "&fb=" + encodeURIComponent(u) : "");
+          if (navigator.clipboard) navigator.clipboard.writeText(studentUrl).catch(function () {});
+          document.getElementById("netDiagOut").innerHTML = `<div class="diag-row ok"><span>Link seguro dos Chromebooks (sem API Key/PIN)</span><strong>${esc(studentUrl)}</strong></div>`;
+        };
+        document.getElementById("btnDiagNet").onclick = async function () {
+          const out = document.getElementById("netDiagOut");
+          out.innerHTML = '<div class="diag-row"><span>Executando diagnóstico na rede escolar...</span></div>';
+          const res = await OverpassNet.testSchoolNetwork({
+            dbUrl: document.getElementById("inpFbUrl").value.trim(),
+            apiKey: document.getElementById("inpFbKey").value.trim(),
+            profPin: document.getElementById("inpProfPin").value.trim() || "REMI2026"
+          });
+          out.innerHTML = (res.steps || []).map(function (st) {
+            return `<div class="diag-row ${st.ok ? "ok" : "fail"}">
+              <span>${st.ok ? "✅" : "❌"} ${esc(st.name)}</span>
+              <strong>${esc(st.detail)}</strong>
+            </div>`;
+          }).join("");
+        };
+        document.getElementById("btnPullSheets").onclick = async function () {
+          OverpassNet.setConfig({ sheetsUrl: document.getElementById("inpSheetsUrl").value.trim() });
+          const out = document.getElementById("netDiagOut");
+          try {
+            const res = await OverpassNet.pullQuestionsFromSheets();
+            out.innerHTML = `<div class="diag-row ${res.ok ? "ok" : "fail"}"><span>Banco do Sheets</span><strong>${res.ok ? res.count + " questões carregadas!" : esc(res.erro)}</strong></div>`;
+          } catch (e) {
+            out.innerHTML = '<div class="diag-row fail"><span>Banco do Sheets</span><strong>Falha ao conectar em Code.gs</strong></div>';
+          }
+        };
+        document.getElementById("btnPushSheets").onclick = async function () {
+          OverpassNet.setConfig({ sheetsUrl: document.getElementById("inpSheetsUrl").value.trim() });
+          const out = document.getElementById("netDiagOut");
+          try {
+            const res = await OverpassNet.syncSheetsReport(sala);
+            out.innerHTML = `<div class="diag-row ${res.ok ? "ok" : "fail"}"><span>Relatório no Sheets</span><strong>${res.ok ? "Enviado com sucesso!" : esc(res.erro || ("HTTP " + res.status))}</strong></div>`;
+          } catch (e) {
+            out.innerHTML = '<div class="diag-row fail"><span>Relatório no Sheets</span><strong>Falha de envio</strong></div>';
+          }
+        };
+
+        document.getElementById("btnReset").onclick = function () {
+          if (!confirm("Resetar a sala " + sala + " para o Lobby (mantendo campanha)?")) return;
+          OverpassNet.dispatch({ type: "HOST_CMD", cmd: "RESET_ROOM", episodio: Number(selEp.value), duracaoMin: 35, keepCampaign: true });
+        };
+
+        document.getElementById("btnSimBots").onclick = toggleBots;
+
+        Telao3DScene.init(document.getElementById("telao3dCanvas"));
+        OverpassNet.initHost(sala, render);
+      }
+
+      function openProjectModal(qid) {
+        const q = OVERPASS_BANK.questoes.find(function (x) { return x.id === qid; });
+        if (!q) return;
+        OverpassNet.dispatch({ type: "HOST_CMD", cmd: "PROJECT_QUESTION", questaoId: qid });
+        const letters = ["A", "B", "C", "D"];
+        document.getElementById("projectQBody").innerHTML = `
+          <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px;">
+            <span class="badge badge-cyan">${esc(q.descritor)}</span>
+            <span class="badge badge-violet">${esc(q.topico)}</span>
+          </div>
+          <div class="question-stem" style="font-size:18px;">${esc(q.enunciado)}</div>
+          ${q.svgTipo ? '<div class="svg-diagram-box" style="margin:10px 0;">' + renderMathSvg(q.svgTipo, q.svgDados) + '</div>' : ''}
+          <div class="options-grid" style="margin-top:10px;">
+            ${q.alternativas.map(function (alt, idx) {
+              const isRight = idx === Number(q.correta);
+              return `<div class="opt-btn ${isRight ? "opt-correct" : ""}" style="cursor:default;">
+                <span class="opt-letter">${letters[idx]}</span><span>${esc(alt)}</span>
+              </div>`;
+            }).join("")}
+          </div>
+          <div class="feedback-box ok" style="margin-top:12px;">
+            <strong>Resolução Comentada:</strong> ${esc(q.explicacao)}
+          </div>
+        `;
+        document.getElementById("modalProjectQ").style.display = "flex";
+      }
+
+      function toggleBots() {
+        const btn = document.getElementById("btnSimBots");
+        if (botTimer) {
+          clearInterval(botTimer);
+          botTimer = null;
+          btn.textContent = "Simular 36";
+          return;
+        }
+        const nomes = ["Ana", "Lucas", "Kauã", "Beatriz", "Pedro", "Lívia", "Mateus", "Sofia", "Gabriel", "Yasmim", "Rafael", "Clara", "Enzo", "Júlia", "Davi", "Letícia", "Thiago", "Mariana", "Vitor", "Camila", "Igor", "Raissa", "Bruno", "Heloísa", "Caio", "Lara", "Artur", "Brenda", "Diego", "Esther", "Filipe", "Giovana", "Heitor", "Isabela", "João", "Kamilly"];
+        const classes = ["STRIKER", "GUARDIAO", "ORACULO", "PHANTOM"];
+        const clanIds = ["VORTICE", "ECLIPSE", "FORJA", "RAIJIN"];
+        for (let i = 0; i < 36; i++) {
+          OverpassNet.dispatch({ type: "JOIN_LOBBY", alunoId: "BOT_" + i, nome: nomes[i], classe: classes[i % 4] });
+        }
+        btn.textContent = "Parar Bots (36)";
+        botTimer = setInterval(function () {
+          if (!snapNow) return;
+          const idx = Math.floor(Math.random() * 36);
+          const bid = "BOT_" + idx;
+          if (snapNow.status === "PAINTBALL") {
+            OverpassNet.dispatch({ type: "PAINT_SPLAT", alunoId: bid, hits: 1 + Math.floor(Math.random() * 3) });
+            return;
+          }
+          if (snapNow.status !== "ACTIVE") return;
+          const qs = OVERPASS_BANK.questoes.filter(function (q) { return q.episodio === snapNow.episodio; });
+          const q = qs[Math.floor(Math.random() * qs.length)];
+          OverpassNet.dispatch({ type: "SUBMIT_TASK", alunoId: bid, questaoId: q.id, descritor: q.descritor, acertou: Math.random() < 0.74 });
+
+          const botObj = snapNow.publicPlayers && snapNow.publicPlayers[bid];
+          if (botObj && botObj.sabCharges > 0 && Math.random() < 0.35) {
+            const rivalClans = clanIds.filter(function (c) { return c !== botObj.cla; });
+            const tCla = rivalClans[Math.floor(Math.random() * rivalClans.length)];
+            OverpassNet.dispatch({ type: "USE_SABOTAGE", alunoId: bid, targetCla: tCla, sabKind: Math.random() < 0.5 ? "NEBLINA" : "DRENO" });
+          }
+          if (botObj && snapNow.openCasesByClan && snapNow.openCasesByClan[botObj.cla] && Math.random() < 0.35) {
+            OverpassNet.dispatch({ type: "INVESTIGATE_CASE", alunoId: bid, acertou: Math.random() < 0.7 });
+          }
+        }, 900);
+      }
+
+      function render(snap) {
+        snapNow = snap;
+        TelaoMusic.setMood(snap.status === "PAINTBALL" ? "paintball" : (snap.status === "ACTIVE" ? (snap.climax ? "climax" : "mission") : "lobby"));
+
+        document.getElementById("selEpisodio").value = String(snap.episodio);
+        document.getElementById("onlineBadge").textContent = snap.totalPlayers + " conectados";
+        document.getElementById("centerTimer").textContent = fmt(snap.remainingSec);
+        document.getElementById("cloudResumeBadge").style.display = snap.resumedFromCloud ? "inline-flex" : "none";
+        document.getElementById("centerClimaxBadge").style.display = (snap.climax && snap.status === "ACTIVE") ? "inline-flex" : "none";
+
+        const rCfg = snap.rules || { tasksPerSab: 2, sabCooldownSec: 25, detAttempts: 1 };
+        document.getElementById("footerRulesTxt").textContent = "Regra ativa: " + rCfg.tasksPerSab + " Tasks = 1 Sabotagem · CD " + rCfg.sabCooldownSec + "s · " + rCfg.detAttempts + " tent. Detetive";
+
+        const epMeta = OVERPASS_BANK.episodios.find(function (e) { return e.numero === snap.episodio; }) || OVERPASS_BANK.episodios[0];
+        const mode3d = OVERPASS_3D_MODES[snap.episodio] || OVERPASS_3D_MODES[1];
+        document.getElementById("centerKicker").textContent = "SALA " + snap.sala + " · AULA " + epMeta.numero + " · " + (snap.status === "PAINTBALL" ? "PAINTBALL 3D RECREATIVO (SEM NOTA)" : mode3d.nome.toUpperCase());
+        document.getElementById("centerTitle").textContent = snap.status === "PAINTBALL"
+          ? "GUERRA DE TINTA NEON // 4 EQUIPES"
+          : (snap.station && snap.station.threatName ? snap.station.threatName : epMeta.bossNome);
+        document.getElementById("centerSub").textContent = snap.status === "PAINTBALL"
+          ? "Rodada bônus opcional 100% recreativa — sem pontuação ou nota escolar!"
+          : (epMeta.bossNome + " · " + epMeta.foco);
+
+        const stMap = { LOBBY: "LOBBY EQUILIBRADO", ACTIVE: "ESTAÇÃO EM CRISE", PAINTBALL: "BÔNUS PAINTBALL", PAUSED_BOARD: "PAUSADO", VICTORY: "ESTAÇÃO SALVA!", DEFEAT: "TEMPO ESGOTADO" };
+        document.getElementById("centerStatusBadge").textContent = stMap[snap.status] || snap.status;
+
+        const pZone = document.getElementById("centerProgressZone");
+        const cArr = ["VORTICE", "ECLIPSE", "FORJA", "RAIJIN"];
+        if (snap.status === "PAINTBALL") {
+          const totalPaint = cArr.reduce(function (acc, k) { return acc + (snap.clans[k].paintSplats || 1); }, 0);
+          pZone.innerHTML = `
+            <div style="display:flex; justify-content:space-between; font-size:12px; font-weight:800; margin-bottom:5px;">
+              <span style="color:var(--gold);">DOMÍNIO DE TINTA DA ARENA (%)</span>
+              <span>Modo Recreativo — Sem Nota</span>
+            </div>
+            <div class="turf-bar">
+              ${cArr.map(function (k) {
+                const pct = Math.round(((snap.clans[k].paintSplats || 1) / totalPaint) * 100);
+                return `<div class="turf-seg" style="width:${pct}%; background:${OVERPASS_CLANS[k].cor};">${pct >= 10 ? pct + "%" : ""}</div>`;
+              }).join("")}
+            </div>
+          `;
+        } else {
+          const avgStab = Math.round(cArr.reduce(function (acc, k) { return acc + (snap.clans[k].stability || 0); }, 0) / 4);
+          const done = snap.station.tasksDone || 0;
+          if (done > prevTasks) {
+            Telao3DScene.fireClanVolley("#39FF88");
+            Telao3DScene.fireClanVolley("#00F0FF");
+          }
+          prevTasks = done;
+          pZone.innerHTML = `
+            <div style="display:flex; justify-content:space-between; font-size:12px; font-weight:800; margin-bottom:4px;">
+              <span style="color:var(--green);">ESTABILIDADE MÉDIA DAS 4 EQUIPES</span>
+              <span class="tabular">${avgStab}% (${done} Tasks concluídas)</span>
+            </div>
+            <div class="boss-hp-mega-track">
+              <div class="boss-hp-mega-fill" style="width:${avgStab}%; background:linear-gradient(90deg, var(--cyan), var(--green));"></div>
+            </div>
+          `;
+        }
+
+        document.getElementById("bossSvgHost").innerHTML = getBossSvg(snap.episodio, (snap.climax || (snap.station && snap.station.furyActive)) ? "fury" : "normal");
+
+        const fBanner = document.getElementById("centerFooterBanner");
+        if (snap.status === "LOBBY") {
+          const r = snap.rosterByClan || {};
+          fBanner.innerHTML = `<div class="toast-banner" style="background:rgba(0,240,255,0.12); border-color:var(--cyan); font-size:12px;">
+            <span>LOBBY (Máx ${snap.teamCap}/eq): Vórtice (${(r.VORTICE || []).length}) · Eclipse (${(r.ECLIPSE || []).length}) · Bio-Forja (${(r.FORJA || []).length}) · Raijin (${(r.RAIJIN || []).length})</span>
+            <span class="badge badge-cyan">⚖️ Auto-Equilíbrio</span>
+          </div>`;
+        } else if (snap.revealedCases && snap.revealedCases.length) {
+          const latest = snap.revealedCases[0];
+          fBanner.innerHTML = `<div class="toast-banner" style="background:rgba(57,255,136,0.12); border-color:var(--green); font-size:12.5px;">
+            <span>🕵️ <strong>MURAL DOS DETETIVES:</strong> ${esc(latest.detName)} [${esc(OVERPASS_CLANS[latest.detCla].nome)}] desmascarou <strong>${esc(latest.authorName)}</strong> [${esc(OVERPASS_CLANS[latest.authorCla].nome)}]!</span>
+            <span class="badge badge-green">${snap.revealedCases.length} caso(s)</span>
+          </div>`;
+        } else {
+          fBanner.innerHTML = `<div style="text-align:center; font-size:12px; color:var(--ink-muted);">
+            Música ativa apenas aqui no Telão Central · Sabotagens ativas: aguardando investigações dos Detetives!
+          </div>`;
+        }
+
+        const teams = Object.keys(snap.clans).map(function (k) { return snap.clans[k]; }).sort(function (a, b) {
+          return (b.stability - a.stability) || (b.score - a.score);
+        });
+        document.getElementById("teamsBoard").innerHTML = teams.map(function (c, i) {
+          const info = OVERPASS_CLANS[c.id];
+          const members = (snap.rosterByClan && snap.rosterByClan[c.id]) || [];
+          const stab = Math.min(100, Math.round(c.stability || 0));
+          const hasCase = snap.openCasesByClan && snap.openCasesByClan[c.id];
+          return `<div class="clan-row" style="border-left:4px solid ${info.cor};">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <div style="display:flex; align-items:center; gap:8px;">
+                ${getClanBadgeSvg(c.id, 26)}
+                <div>
+                  <div style="font-weight:800; color:${info.cor}; font-size:13.5px;">#${i + 1} ${info.nome} (${members.length})</div>
+                  <div style="font-size:11px; color:var(--ink-muted);">
+                    ✓ ${c.tasksDone}/${c.tasksGoal} · 🛡️ ${c.shields} · ⚡ ${c.sabDealt || 0} sab · 🕵️ ${c.unmasks || 0}
+                  </div>
+                </div>
+              </div>
+              <div style="text-align:right;">
+                <div class="score-val tabular" style="font-size:16px; font-weight:800; color:${info.cor};">${stab}%</div>
+                <div class="tabular" style="font-size:10.5px; color:var(--ink-muted);">${c.score} pts</div>
+              </div>
+            </div>
+            <div class="clan-bar-track"><div class="clan-bar-fill" style="width:${stab}%; background:${info.cor};"></div></div>
+            ${hasCase ? `<span class="badge badge-magenta" style="align-self:flex-start; font-size:10px;">🚨 Sob sabotagem (Detetives ativos!)</span>` : ""}
+          </div>`;
+        }).join("");
+
+        document.getElementById("mvpList").innerHTML = (snap.topPlayers || []).slice(0, 5).map(function (p, i) {
+          const cor = OVERPASS_CLANS[p.cla] ? OVERPASS_CLANS[p.cla].cor : "#00F0FF";
+          return `<div style="display:flex; justify-content:space-between; align-items:center; padding:5px 8px; background:var(--panel-2); border-radius:8px;">
+            <span><strong style="color:${cor};">#${i + 1} ${esc(p.n)}</strong> <span style="color:var(--ink-muted);">(${p.tasksDone || p.ok} tasks · 🕵️${p.unmasks || 0})</span></span>
+            <strong class="tabular">${p.pts} pts</strong>
+          </div>`;
+        }).join("") || '<div style="color:var(--ink-muted);">Aguardando início das Tasks...</div>';
+
+        document.getElementById("telaoFeed").innerHTML = (snap.feed || []).map(function (f) {
+          const col = (f.cla && OVERPASS_CLANS[f.cla]) ? OVERPASS_CLANS[f.cla].cor : "var(--gold)";
+          return `<div class="feed-item" style="border-left-color:${col};">${esc(f.txt)}</div>`;
+        }).join("");
+
+        const errKeys = Object.keys(snap.errorStats || {});
+        let totT = 0, totE = 0;
+        const rk = [];
+        errKeys.forEach(function (qid) {
+          const t = snap.errorStats[qid][0], e = snap.errorStats[qid][1];
+          totT += t; totE += e;
+          if (e > 0) rk.push({ qid: qid, t: t, e: e });
+        });
+        document.getElementById("accBadge").textContent = totT > 0 ? (Math.round(((totT - totE) / totT) * 100) + "% precisão") : "—";
+        rk.sort(function (a, b) { return b.e - a.e; });
+        const raioxEl = document.getElementById("raioxList");
+        raioxEl.innerHTML = rk.slice(0, 3).map(function (it) {
+          const q = OVERPASS_BANK.questoes.find(function (x) { return x.id === it.qid; });
+          const isBin = !q;
+          return `<div style="display:flex; justify-content:space-between; align-items:center; gap:6px; padding:6px 8px; background:var(--panel-2); border-radius:6px; border-left:3px solid var(--danger);">
+            <div style="min-width:0;">
+              <strong style="display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(q ? q.descritor + " · " + q.topico : it.qid)}</strong>
+              <span style="color:var(--danger); font-size:11px;">${it.e} erro(s) em ${it.t} tent.</span>
+            </div>
+            ${!isBin ? `<button type="button" class="btn btn-sm btn-primary btn-project-q" data-qid="${esc(it.qid)}" style="flex-shrink:0;">Projetar</button>` : ""}
+          </div>`;
+        }).join("") || '<div style="color:var(--ink-muted);">Sem erros críticos até agora.</div>';
+
+        raioxEl.querySelectorAll(".btn-project-q").forEach(function (b) {
+          b.onclick = function () { openProjectModal(b.getAttribute("data-qid")); };
+        });
+      }
+
+      setInterval(function () {
+        if (snapNow && (snapNow.status === "ACTIVE" || snapNow.status === "PAINTBALL")) {
+          snapNow.remainingSec = Math.max(0, (snapNow.remainingSec || 0) - 1);
+          document.getElementById("centerTimer").textContent = fmt(snapNow.remainingSec);
+        }
+      }, 1000);
+
+      init();
+    })();
+  </script>
+</body>
+</html>

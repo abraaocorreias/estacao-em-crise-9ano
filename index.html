@@ -1,0 +1,1067 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Operação Overpass — Terminal do Tripulante (Chromebook)</title>
+  <link rel="stylesheet" href="css/overpass.css">
+</head>
+<body>
+  <canvas id="fxCanvas"></canvas>
+
+  <div class="aluno-shell">
+    <!-- PASSO 1: IDENTIFICAÇÃO & CUSTOMIZAÇÃO 3D (ENTRA DIRETO NO LOBBY DE EQUIPES) -->
+    <section id="screenEntry" class="panel login-wrap">
+      <div>
+        <div class="hero-kicker">OPERAÇÃO OVERPASS // ESTAÇÃO REMI-IX → ENSINO MÉDIO</div>
+        <h1 style="font-size:27px; margin-top:4px;">Identificação do Tripulante</h1>
+        <p style="color:var(--ink-muted); margin:6px 0 0;">
+          Personalize seu operador e entre no <strong>Lobby da Estação</strong> para escolher sua equipe de forma equilibrada.
+        </p>
+      </div>
+
+      <div style="display:grid; grid-template-columns: 1.4fr 1fr; gap:14px;">
+        <div>
+          <label for="inpNome" style="display:block; font-size:12px; font-weight:700; color:var(--ink-muted); margin-bottom:6px;">
+            SEU NOME E SOBRENOME
+          </label>
+          <input id="inpNome" class="input-neon" type="text" maxlength="26" placeholder="Ex.: Kauã Silva" autocomplete="off">
+        </div>
+        <div>
+          <label style="display:block; font-size:12px; font-weight:700; color:var(--ink-muted); margin-bottom:6px;">
+            SALA / TURMA
+          </label>
+          <div class="room-pills" id="roomPills">
+            <button type="button" class="room-pill active" data-sala="9A">9A</button>
+            <button type="button" class="room-pill" data-sala="9B">9B</button>
+            <button type="button" class="room-pill" data-sala="9C">9C</button>
+            <button type="button" class="room-pill" data-sala="9D">9D</button>
+            <button type="button" class="room-pill" data-sala="DEMO">DEMO</button>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div style="font-size:12px; font-weight:700; color:var(--ink-muted); margin-bottom:8px;">
+          ESCOLHA SUA ESPECIALIDADE NA ESTAÇÃO
+        </div>
+        <div class="grid-4" id="classPicker"></div>
+      </div>
+
+      <div>
+        <div style="font-size:12px; font-weight:700; color:var(--ink-muted); margin-bottom:8px;">
+          CUSTOMIZE SEU TRAJE &amp; NAVE 3D
+        </div>
+        <div class="custom-bar">
+          <div>
+            <div style="font-size:11px; font-weight:700; color:var(--ink-muted);">VISOR NEON</div>
+            <div class="swatch-row" id="visorPicker"></div>
+          </div>
+          <div>
+            <div style="font-size:11px; font-weight:700; color:var(--ink-muted);">ACESSÓRIO</div>
+            <div class="swatch-row" id="hatPicker"></div>
+          </div>
+          <div>
+            <div style="font-size:11px; font-weight:700; color:var(--ink-muted);">RASTRO 3D</div>
+            <div class="swatch-row" id="trailPicker"></div>
+          </div>
+        </div>
+      </div>
+
+      <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; padding-top:8px; border-top:1px solid var(--border);">
+        <label style="display:flex; align-items:center; gap:8px; font-size:13px; color:var(--ink-muted); cursor:pointer;">
+          <input id="chkAee" type="checkbox" style="width:17px; height:17px;">
+          <span><strong>Modo Foco (AEE)</strong> — sem efeitos piscantes e com guia passo a passo</span>
+        </label>
+        <button id="btnJoinLobby" class="btn btn-primary" style="padding:12px 24px; font-size:15px;">
+          ENTRAR NO LOBBY DE EQUIPES →
+        </button>
+      </div>
+      <div id="entryErr" style="font-size:13px; color:var(--danger); min-height:18px;"></div>
+    </section>
+
+    <!-- PASSO 2: JOGO ATIVO (LOBBY DE EQUIPES -> TASKS / AMONG US -> PAINTBALL BÔNUS) -->
+    <section id="screenGame" style="display:none; flex-direction:column; gap:12px;">
+      <header class="panel hud-top">
+        <div style="display:flex; align-items:center; gap:10px;">
+          <div id="hudAvatar" style="width:44px; height:44px;"></div>
+          <div>
+            <div style="font-weight:800; font-size:15px;" id="hudName">Tripulante</div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:2px;">
+              <span class="badge badge-cyan" id="hudRoomEp">9A · EP 1</span>
+              <span class="badge" id="hudTeamBadge">Equipe</span>
+            </div>
+          </div>
+        </div>
+
+        <div style="display:flex; flex-direction:column; gap:4px;">
+          <div style="display:flex; justify-content:space-between; font-size:12px; font-weight:800;">
+            <span id="hudBarTitle" style="color:var(--green);">TASKS DA ESTAÇÃO (EVITAR COLAPSO)</span>
+            <span class="tabular" id="hudTasksPct">0 / 40 Tasks (0%)</span>
+          </div>
+          <div class="boss-mini-hp-track">
+            <div id="hudTasksFill" class="boss-mini-hp-fill" style="width:0%; background:linear-gradient(90deg, var(--cyan), var(--green));"></div>
+          </div>
+          <div style="display:flex; justify-content:space-between; font-size:11px; color:var(--ink-muted);">
+            <span id="hudPhaseTxt">Lobby de Equipes</span>
+            <span>Colapso em: <strong class="timer-val" id="hudTimer" style="color:var(--gold);">35:00</strong></span>
+          </div>
+        </div>
+
+        <div style="display:flex; align-items:center; justify-content:flex-end; gap:7px; flex-wrap:wrap;">
+          <div style="text-align:right; margin-right:4px;">
+            <div style="font-size:10.5px; color:var(--ink-muted);">PONTOS · SABOTAGEM</div>
+            <div class="tabular" style="font-size:16px; font-weight:800;">
+              <span id="hudPts">0</span> · <span id="hudSabBadge" style="color:var(--magenta); font-size:12.5px;">0/2 Tasks</span>
+            </div>
+          </div>
+          <button id="btnToggle3D" class="btn btn-sm btn-primary">3D: ON</button>
+          <button id="btnSfx" class="btn btn-sm" title="Apenas sons de impacto/reação (sem música)">SFX: ON</button>
+          <button id="btnLeave" class="btn btn-sm">Sair</button>
+        </div>
+      </header>
+
+      <div class="mission-strip" id="missionStrip"></div>
+      <div id="forensicBannerZone"></div>
+
+      <div id="gameBodyGrid" class="aluno-grid">
+        <!-- Palco Principal -->
+        <div id="mainStage" class="panel question-card"></div>
+
+        <!-- Painel Tático Lateral: Sabotagem Secreta (2 Tasks) + Suporte + Feed -->
+        <aside id="sidePanel" style="display:flex; flex-direction:column; gap:12px;">
+          <!-- Poder Among Us: Eliminação Secreta a cada 2 Tasks -->
+          <div id="sabotageBox" class="panel" style="padding:14px;"></div>
+
+          <!-- Suporte de Equipe (Escudo Anti-Abate & Pista) -->
+          <div class="panel" style="padding:14px;">
+            <div style="display:flex; justify-content:space-between; font-size:12px; font-weight:800; margin-bottom:6px;">
+              <span style="color:var(--cyan);">ENERGIA DE SUPORTE</span>
+              <span class="tabular" id="supEngTxt">30 / 100</span>
+            </div>
+            <div class="energy-bar-track"><div id="supEngFill" class="energy-bar-fill" style="width:30%;"></div></div>
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-top:10px;">
+              <button type="button" id="btnSupShield" class="btn btn-green btn-sm" disabled>Escudo Grupo (80)</button>
+              <button type="button" id="btnSupHint" class="btn btn-primary btn-sm" disabled>Pista Grupo (70)</button>
+            </div>
+          </div>
+
+          <div class="panel" style="padding:14px;">
+            <div style="font-size:12px; font-weight:800; color:var(--ink-muted); margin-bottom:8px;">REGISTRO DE COMUNICAÇÕES</div>
+            <div id="sideFeed" class="feed-list"></div>
+          </div>
+        </aside>
+      </div>
+    </section>
+  </div>
+
+  <!-- MODAL DE INVESTIGAÇÃO DETETIVE (DESCOBRIR QUEM SABOTOU A EQUIPE!) -->
+  <div id="modalForensic" class="overlay-backdrop" style="display:none;">
+    <div class="overlay-card" style="border-color:var(--danger);">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <span class="badge badge-magenta">🕵️ QUESTÃO-DETETIVE — DESMASCARE O SABOTADOR!</span>
+        <button type="button" id="btnCloseForensic" class="btn btn-sm">Fechar</button>
+      </div>
+      <div id="forensicQuestionBody" style="margin-top:14px;"></div>
+    </div>
+  </div>
+
+  <!-- MODAL MICRO-TUTORIAL DE 30 SEGUNDOS (EXIBIDO APENAS NA PRIMEIRA ENTRADA) -->
+  <div id="modalTutorial" class="overlay-backdrop" style="display:none;">
+    <div class="overlay-card">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+        <span class="badge badge-cyan">BRIEFING RÁPIDO · ESTAÇÃO EM CRISE (30s)</span>
+        <span style="font-size:12px; color:var(--ink-muted);">Regra oficial da missão</span>
+      </div>
+      <h2 style="font-size:22px; margin:10px 0 4px;">Como funciona o modo Estação em Crise</h2>
+      <p style="font-size:13.5px; color:var(--ink-muted); margin:0;">
+        Sua equipe precisa estabilizar o setor antes do fim da contagem regressiva no Telão.
+      </p>
+      <div class="tut-grid">
+        <div class="tut-card">
+          <span class="tut-num">1</span>
+          <strong style="font-size:14px;">Conclua Tasks (60–120s)</strong>
+          <span style="font-size:12.5px; color:var(--ink-muted);">Resolva questões, Travas Binárias e minigames 3D para levar a Estabilidade da sua equipe a 100%.</span>
+        </div>
+        <div class="tut-card">
+          <span class="tut-num" style="background:var(--magenta); color:#fff;">2</span>
+          <strong style="font-size:14px;">2 Tasks = 1 Sabotagem</strong>
+          <span style="font-size:12.5px; color:var(--ink-muted);">Cada 2 acertos libera 1 Sabotagem temporária em outra equipe — sem expulsar ninguém do jogo!</span>
+        </div>
+        <div class="tut-card">
+          <span class="tut-num" style="background:var(--gold); color:#090B14;">3</span>
+          <strong style="font-size:14px;">1 Questão-Detetive</strong>
+          <span style="font-size:12.5px; color:var(--ink-muted);">Se sua equipe for sabotada, um colega tem 1 tentativa de Detetive para revelar e punir o autor!</span>
+        </div>
+      </div>
+      <div style="margin-top:16px; display:flex; justify-content:flex-end;">
+        <button type="button" id="btnCloseTut" class="btn btn-primary">Entendi, ir para o Lobby →</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="js/assets.js"></script>
+  <script src="js/bank.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/engine3d.js"></script>
+  <script src="js/net.js"></script>
+  <script>
+    (function () {
+      const STORAGE_KEY = "overpass_gh_profile_v2";
+      const TUT_SEEN_KEY = "overpass_tut_v2_seen";
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("fb")) OverpassNet.setFirebaseUrl(params.get("fb"));
+
+      const stApp = {
+        profile: null,
+        sala: (params.get("sala") || "9A").toUpperCase(),
+        classe: "STRIKER",
+        custom: { visor: "cyan", hat: "visor", trail: "plasma" },
+        use3D: true,
+        snap: null,
+        currentQ: null,
+        currentBinary: null,
+        taskCounter: 0,
+        specialTurn: 0,
+        taskStartedAt: 0,
+        prevSabCharges: 0,
+        prevDebuffUntil: 0,
+        currentOrder: [0, 1, 2, 3],
+        answeredQ: false,
+        answeredIds: {},
+        cooldownUntil: 0,
+        pendingKeyFn: null,
+        lastStatus: null,
+        lastEp: null,
+        paintActive: false
+      };
+
+      function esc(s) {
+        return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+      }
+      function fmt(sec) {
+        const s = Math.max(0, Math.floor(sec || 0));
+        return String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
+      }
+
+      function initEntry() {
+        try {
+          const sv = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
+          if (sv && sv.alunoId) {
+            document.getElementById("inpNome").value = sv.nome || "";
+            stApp.sala = params.get("sala") ? stApp.sala : (sv.sala || "9A");
+            stApp.classe = sv.classe || "STRIKER";
+            if (sv.custom) stApp.custom = Object.assign({}, stApp.custom, sv.custom);
+            document.getElementById("chkAee").checked = !!sv.modoAee;
+          }
+        } catch (e) {}
+
+        document.querySelectorAll("#roomPills .room-pill").forEach(function (b) {
+          b.classList.toggle("active", b.getAttribute("data-sala") === stApp.sala);
+          b.onclick = function () {
+            document.querySelectorAll("#roomPills .room-pill").forEach(function (x) { x.classList.remove("active"); });
+            b.classList.add("active");
+            stApp.sala = b.getAttribute("data-sala");
+          };
+        });
+
+        const clsBox = document.getElementById("classPicker");
+        clsBox.innerHTML = Object.keys(OVERPASS_CLASSES).map(function (kid) {
+          const k = OVERPASS_CLASSES[kid];
+          return `<button type="button" class="pick-card ${kid === stApp.classe ? "selected" : ""}" data-cls="${kid}">
+            <div class="avatar-box">${getClassAvatarSvg(kid, 52)}</div>
+            <div style="font-weight:800; font-size:13px; color:${k.cor}; text-align:center;">${k.nome}</div>
+            <div style="font-size:11px; color:var(--ink-muted); text-align:center;">${k.papel}</div>
+          </button>`;
+        }).join("");
+        clsBox.querySelectorAll(".pick-card").forEach(function (b) {
+          b.onclick = function () {
+            clsBox.querySelectorAll(".pick-card").forEach(function (x) { x.classList.remove("selected"); });
+            b.classList.add("selected");
+            stApp.classe = b.getAttribute("data-cls");
+          };
+        });
+
+        const vBox = document.getElementById("visorPicker");
+        vBox.innerHTML = OVERPASS_AVATAR_CUSTOM.visors.map(function (v) {
+          return `<button type="button" class="swatch-btn ${v.id === stApp.custom.visor ? "active" : ""}" data-v="${v.id}" style="background:${v.cor};" title="${v.nome}"></button>`;
+        }).join("");
+        vBox.querySelectorAll(".swatch-btn").forEach(function (b) {
+          b.onclick = function () {
+            vBox.querySelectorAll(".swatch-btn").forEach(function (x) { x.classList.remove("active"); });
+            b.classList.add("active"); stApp.custom.visor = b.getAttribute("data-v");
+          };
+        });
+
+        const hBox = document.getElementById("hatPicker");
+        hBox.innerHTML = OVERPASS_AVATAR_CUSTOM.hats.map(function (h) {
+          return `<button type="button" class="mini-pill ${h.id === stApp.custom.hat ? "active" : ""}" data-h="${h.id}">${h.nome}</button>`;
+        }).join("");
+        hBox.querySelectorAll(".mini-pill").forEach(function (b) {
+          b.onclick = function () {
+            hBox.querySelectorAll(".mini-pill").forEach(function (x) { x.classList.remove("active"); });
+            b.classList.add("active"); stApp.custom.hat = b.getAttribute("data-h");
+          };
+        });
+
+        const tBox = document.getElementById("trailPicker");
+        tBox.innerHTML = OVERPASS_AVATAR_CUSTOM.trails.map(function (t) {
+          return `<button type="button" class="mini-pill ${t.id === stApp.custom.trail ? "active" : ""}" data-t="${t.id}">${t.nome}</button>`;
+        }).join("");
+        tBox.querySelectorAll(".mini-pill").forEach(function (b) {
+          b.onclick = function () {
+            tBox.querySelectorAll(".mini-pill").forEach(function (x) { x.classList.remove("active"); });
+            b.classList.add("active"); stApp.custom.trail = b.getAttribute("data-t");
+          };
+        });
+
+        document.getElementById("btnJoinLobby").onclick = enterLobby;
+      }
+
+      function enterLobby() {
+        const nome = document.getElementById("inpNome").value.trim();
+        if (nome.length < 2) {
+          document.getElementById("entryErr").textContent = "Informe seu nome (mínimo 2 letras).";
+          return;
+        }
+        let prevId = null;
+        try {
+          const old = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
+          if (old && old.alunoId) prevId = old.alunoId;
+        } catch (e) {}
+
+        stApp.profile = {
+          alunoId: prevId || ("OP_" + Math.random().toString(36).slice(2, 9).toUpperCase()),
+          nome: nome,
+          sala: stApp.sala,
+          classe: stApp.classe,
+          custom: Object.assign({}, stApp.custom),
+          modoAee: document.getElementById("chkAee").checked
+        };
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(stApp.profile));
+        document.documentElement.setAttribute("data-focus-aee", stApp.profile.modoAee ? "true" : "false");
+
+        AlunoSFX.play("taskOk");
+        document.getElementById("screenEntry").style.display = "none";
+        document.getElementById("screenGame").style.display = "flex";
+
+        OverpassNet.initClient(stApp.profile.sala, stApp.profile.alunoId, onSnapshot);
+        OverpassNet.dispatch({
+          type: "JOIN_LOBBY",
+          alunoId: stApp.profile.alunoId,
+          nome: stApp.profile.nome,
+          classe: stApp.profile.classe,
+          custom: stApp.profile.custom,
+          modoAee: stApp.profile.modoAee
+        });
+        try {
+          if (!localStorage.getItem(TUT_SEEN_KEY)) {
+            document.getElementById("modalTutorial").style.display = "flex";
+          }
+        } catch (e) {}
+      }
+
+      function closeTutorialModal() {
+        try { localStorage.setItem(TUT_SEEN_KEY, "1"); } catch (e) {}
+        document.getElementById("modalTutorial").style.display = "none";
+      }
+      document.getElementById("btnCloseTut").onclick = closeTutorialModal;
+
+      function onSnapshot(snap) {
+        if (!snap) return;
+        const prevStatus = stApp.lastStatus;
+        const prevEp = stApp.lastEp;
+        stApp.snap = snap;
+        stApp.lastStatus = snap.status;
+        stApp.lastEp = snap.episodio;
+        if (snap.me) {
+          stApp.profile.cla = snap.me.cla;
+          if ((snap.me.sabCharges || 0) > stApp.prevSabCharges) {
+            AlunoSFX.play("crate");
+          }
+          stApp.prevSabCharges = snap.me.sabCharges || 0;
+          if (snap.me.debuff && snap.me.debuff.until > snap.now && snap.me.debuff.until !== stApp.prevDebuffUntil) {
+            stApp.prevDebuffUntil = snap.me.debuff.until;
+            AlunoSFX.play("sabotaged");
+            if (snap.status === "ACTIVE" && !stApp.answeredQ) {
+              if (stApp.currentBinary) renderBinaryTaskStage(snap);
+              else if (stApp.currentQ) renderTaskStage(snap);
+            }
+          }
+        }
+
+        renderTopHud(snap);
+        renderSideTactical(snap);
+        renderForensicAlert(snap);
+
+        if (snap.status === "LOBBY") {
+          Overpass3D.unmount(); Paintball3D.unmount(); stApp.paintActive = false;
+          renderBalancedLobby(snap);
+        } else if (snap.status === "PAINTBALL") {
+          Overpass3D.unmount();
+          if (!stApp.paintActive) {
+            stApp.paintActive = true;
+            renderPaintballStage(snap);
+          }
+        } else if (snap.status === "ACTIVE") {
+          Paintball3D.unmount(); stApp.paintActive = false;
+          if ((!stApp.currentQ && !stApp.currentBinary) || prevStatus !== "ACTIVE" || prevEp !== snap.episodio) {
+            pickNextTask(snap);
+          } else {
+            const liveSlot = document.getElementById("liveHintSlot");
+            const myClan = snap.clans && snap.me && snap.clans[snap.me.cla];
+            if (liveSlot && stApp.currentQ && (stApp.profile.modoAee || (myClan && myClan.pistaBoostUntil > snap.now)) && !liveSlot.innerHTML) {
+              liveSlot.innerHTML = `<div class="feedback-box" style="border-left-color:var(--gold); font-size:13px;"><strong>Pista da Equipe:</strong> ${esc(stApp.currentQ.dica)}</div>`;
+            }
+          }
+        } else {
+          Overpass3D.unmount(); Paintball3D.unmount(); stApp.paintActive = false;
+          renderPauseOrEnd(snap);
+        }
+      }
+
+      function renderTopHud(snap) {
+        const me = snap.me || { cla: "VORTICE", pts: 0, sabProgress: 0, sabCharges: 0 };
+        const rules = snap.rules || { tasksPerSab: 2, maxSabCharges: 2 };
+        const cInfo = OVERPASS_CLANS[me.cla] || OVERPASS_CLANS.VORTICE;
+        document.getElementById("hudAvatar").innerHTML = getClassAvatarSvg(stApp.profile.classe, 44);
+        document.getElementById("hudName").textContent = stApp.profile.nome;
+        document.getElementById("hudRoomEp").textContent = snap.sala + " · EP " + snap.episodio;
+        const tb = document.getElementById("hudTeamBadge");
+        tb.textContent = "Equipe " + cInfo.nome;
+        tb.style.borderColor = cInfo.cor;
+        tb.style.color = cInfo.cor;
+
+        const myClan = (snap.clans && snap.clans[me.cla]) || { stability: 0, tasksDone: 0, tasksGoal: 18 };
+        const pct = Math.min(100, Math.round(myClan.stability || 0));
+        document.getElementById("hudBarTitle").textContent = "ESTABILIDADE DA EQUIPE " + cInfo.nome.toUpperCase();
+        document.getElementById("hudTasksPct").textContent = pct + "% (" + (myClan.tasksDone || 0) + "/" + (myClan.tasksGoal || 18) + " Tasks)";
+        document.getElementById("hudTasksFill").style.width = pct + "%";
+        document.getElementById("hudTimer").textContent = fmt(snap.remainingSec);
+        document.getElementById("hudPts").textContent = me.pts || 0;
+        document.getElementById("hudSabBadge").textContent = me.sabCharges > 0
+          ? ("⚡ " + me.sabCharges + "/" + (rules.maxSabCharges || 2) + " SABOTAGEM")
+          : ((me.sabProgress || 0) + "/" + (rules.tasksPerSab || 2) + " Tasks");
+
+        const stLabels = {
+          LOBBY: "Lobby Pré-Jogo — Escolha sua Equipe",
+          ACTIVE: (snap.station && snap.station.threatName ? snap.station.threatName : "Estação em Crise"),
+          PAINTBALL: "🎨 FASE BÔNUS RECREATIVA (SEM NOTA)",
+          PAUSED_BOARD: "REUNIÃO / PROJEÇÃO NO TELÃO",
+          VICTORY: "ESTAÇÃO ESTABILIZADA!",
+          DEFEAT: "TEMPO ESGOTADO!"
+        };
+        const phaseEl = document.getElementById("hudPhaseTxt");
+        phaseEl.innerHTML = snap.climax && snap.status === "ACTIVE"
+          ? `<span class="climax-badge">CLÍMAX 1,5×</span> <span>${esc(stLabels.ACTIVE)}</span>`
+          : esc(stLabels[snap.status] || snap.status);
+
+        document.getElementById("missionStrip").innerHTML = OVERPASS_BANK.episodios.map(function (ep) {
+          const cls = ep.numero < snap.episodio ? "done" : (ep.numero === snap.episodio ? "active" : "");
+          return `<div class="mission-node ${cls}"><div style="color:var(--cyan); font-weight:800;">SETOR ${ep.numero}</div><div style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(ep.titulo)}</div></div>`;
+        }).join("");
+      }
+
+      /* ------------------------------------------------------------------
+         LOBBY PRÉ-JOGO COM DISTRIBUIÇÃO EQUILIBRADA (LIMITE ⌈N/4⌉)
+         ------------------------------------------------------------------ */
+      function renderBalancedLobby(snap) {
+        const stage = document.getElementById("mainStage");
+        const me = snap.me || { cla: "VORTICE", campPts: 0, sabCharges: 0 };
+        const rosters = snap.rosterByClan || { VORTICE: [], ECLIPSE: [], FORJA: [], RAIJIN: [] };
+        const cap = Math.max(1, Number(snap.teamCap) || Math.ceil(Math.max(1, snap.totalPlayers || 1) / 4));
+        let tutSeen = false;
+        try { tutSeen = !!localStorage.getItem(TUT_SEEN_KEY); } catch (e) {}
+
+        const campHtml = ((me.campPts || 0) > 0 || (me.sabCharges || 0) > 0)
+          ? `<div class="campaign-pill">Campanha retomada: ${me.campPts || 0} pts acumulados · ${me.sabCharges || 0} poder(es) guardados</div>`
+          : "";
+
+        const reminderHtml = `<div class="reminder-bar">
+          <span><strong>Lembrete:</strong> Conclua Tasks (60–120s) · 2 Tasks = 1 Sabotagem · 1 tentativa Detetive por caso.</span>
+          <button type="button" id="btnReopenTut" class="btn btn-sm">${tutSeen ? "Ver regras" : "Briefing (30s)"}</button>
+        </div>`;
+
+        const cabinsHtml = Object.keys(OVERPASS_CLANS).map(function (cid) {
+          const info = OVERPASS_CLANS[cid];
+          const members = rosters[cid] || [];
+          const isMine = me.cla === cid;
+          const canEnter = isMine || (members.length < cap);
+          const chips = members.length
+            ? members.map(function (m) {
+                return `<span class="roster-chip" style="border-color:${info.cor}66;">${esc(m.n)}</span>`;
+              }).join("")
+            : '<span style="font-size:11.5px; color:var(--ink-muted);">Cabine aberta</span>';
+
+          return `<div class="cabin-card ${isMine ? "mine" : ""} ${!canEnter ? "locked-cap" : ""}" style="border-top:4px solid ${info.cor};">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <div style="display:flex; align-items:center; gap:8px;">
+                ${getClanBadgeSvg(cid, 30)}
+                <div>
+                  <div style="font-weight:800; color:${info.cor};">${info.nome}</div>
+                  <div style="font-size:11px; color:var(--ink-muted);">${members.length} / ${cap} vagas</div>
+                </div>
+              </div>
+              ${isMine ? '<span class="badge badge-green">SUA EQUIPE</span>' : ""}
+            </div>
+            <div class="roster-chips">${chips}</div>
+            <button type="button" class="btn btn-sm btn-join-cabin ${isMine ? "" : "btn-primary"}" data-cla="${cid}" ${(isMine || !canEnter) ? "disabled" : ""}>
+              ${isMine ? "Conectado na Cabine" : (canEnter ? "Entrar em " + info.nome : "Lotada (" + cap + "/" + cap + ")")}
+            </button>
+          </div>`;
+        }).join("");
+
+        stage.innerHTML = `
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:10px;">
+            <div>
+              <div class="hero-kicker">LOBBY DA ESTAÇÃO ${esc(snap.sala)} · LIMITE ${cap} POR EQUIPE</div>
+              <h2 style="font-size:23px; margin-top:4px;">Escolha sua Equipe antes da Missão Iniciar</h2>
+              <p style="color:var(--ink-muted); margin:4px 0 0; font-size:13.5px;">
+                As cabines travam automaticamente em ⌈N/4⌉ integrantes para manter as 4 equipes equilibradas.
+              </p>
+            </div>
+            ${campHtml}
+          </div>
+          ${reminderHtml}
+          <div class="lobby-cabins-grid">${cabinsHtml}</div>
+        `;
+
+        const btnReopen = document.getElementById("btnReopenTut");
+        if (btnReopen) {
+          btnReopen.onclick = function () {
+            document.getElementById("modalTutorial").style.display = "flex";
+          };
+        }
+
+        stage.querySelectorAll(".btn-join-cabin").forEach(function (btn) {
+          btn.onclick = function () {
+            OverpassNet.dispatch({
+              type: "CHOOSE_CLAN",
+              alunoId: stApp.profile.alunoId,
+              cla: btn.getAttribute("data-cla")
+            }, function (res) {
+              if (res && res.ok) AlunoSFX.play("taskOk");
+              else if (res && res.erro) alert(res.erro);
+            });
+          };
+        });
+      }
+
+      /* ------------------------------------------------------------------
+         TASKS + SABOTAGEM NÃO-EXCLUDENTE (2 TASKS) + QUESTÃO-DETETIVE
+         ------------------------------------------------------------------ */
+      function renderSideTactical(snap) {
+        const me = snap.me || { eng: 30, sabProgress: 0, sabCharges: 0, sabCooldownLeft: 0 };
+        const rules = snap.rules || { tasksPerSab: 2, maxSabCharges: 2, sabCooldownSec: 25 };
+        const sabBox = document.getElementById("sabotageBox");
+        const rivals = Object.keys(OVERPASS_CLANS).filter(function (cid) { return cid !== me.cla; });
+
+        if ((me.sabCharges || 0) > 0 && snap.status === "ACTIVE") {
+          const cd = me.sabCooldownLeft || 0;
+          const opts = rivals.map(function (cid) {
+            return `<option value="${cid}">Equipe ${OVERPASS_CLANS[cid].nome}</option>`;
+          }).join("");
+          sabBox.innerHTML = `<div class="sabotage-ready-card">
+            <div style="font-size:11.5px; font-weight:900; color:var(--magenta);">⚡ SABOTAGEM PRONTA (${me.sabCharges}/${rules.maxSabCharges})</div>
+            <p style="font-size:12px; color:var(--ink); margin:6px 0 8px;">
+              Escolha uma equipe rival para aplicar interferência de 20s (sem expulsar o colega):
+            </p>
+            <select id="selSabTargetCla" class="input-neon" style="font-size:12.5px; padding:6px; margin-bottom:6px;">${opts}</select>
+            <select id="selSabKind" class="input-neon" style="font-size:12.5px; padding:6px; margin-bottom:8px;">
+              <option value="NEBLINA">Neblina Sensorial (embaralha opções · 20s)</option>
+              <option value="DRENO">Dreno de Reator (-30% pts/estab. · 20s)</option>
+            </select>
+            <button type="button" id="btnUseSabotage" class="btn btn-magenta" style="width:100%;" ${cd > 0 ? "disabled" : ""}>
+              ${cd > 0 ? "Recarga (" + cd + "s)" : "⚡ SABOTAR EM SEGREDO"}
+            </button>
+            <div id="sabActionMsg" style="font-size:11.5px; color:var(--gold); margin-top:6px;"></div>
+          </div>`;
+          const btnSab = document.getElementById("btnUseSabotage");
+          if (btnSab) {
+            btnSab.onclick = function () {
+              const targetCla = document.getElementById("selSabTargetCla").value;
+              const sabKind = document.getElementById("selSabKind").value;
+              OverpassNet.dispatch({ type: "USE_SABOTAGE", alunoId: stApp.profile.alunoId, targetCla: targetCla, sabKind: sabKind }, function (res) {
+                if (res && res.ok) AlunoSFX.play("stealthKill");
+                else if (res && res.erro && document.getElementById("sabActionMsg")) {
+                  document.getElementById("sabActionMsg").textContent = res.erro;
+                }
+              });
+            };
+          }
+        } else {
+          sabBox.innerHTML = `
+            <div style="font-size:12px; font-weight:800; color:var(--magenta); margin-bottom:4px;">SABOTAGEM TÁTICA (ESTAÇÃO EM CRISE)</div>
+            <div style="font-size:12px; color:var(--ink-muted);">
+              Progresso cumulativo: <strong style="color:var(--ink);">${me.sabProgress || 0} / ${rules.tasksPerSab || 2} Tasks</strong>.<br>
+              Erros não zeram o progresso! Conclua ${rules.tasksPerSab || 2} Tasks para ganhar 1 Sabotagem (máx. ${rules.maxSabCharges || 2}).
+            </div>
+          `;
+        }
+
+        const eng = Math.min(100, me.eng || 0);
+        document.getElementById("supEngTxt").textContent = eng + " / 100";
+        document.getElementById("supEngFill").style.width = eng + "%";
+        const bSh = document.getElementById("btnSupShield");
+        const bHi = document.getElementById("btnSupHint");
+        bSh.disabled = !(snap.status === "ACTIVE" && eng >= 80);
+        bHi.disabled = !(snap.status === "ACTIVE" && eng >= 70);
+        bSh.onclick = function () { OverpassNet.dispatch({ type: "USE_SUPPORT", alunoId: stApp.profile.alunoId, kind: "ESCUDO" }); AlunoSFX.play("crate"); };
+        bHi.onclick = function () { OverpassNet.dispatch({ type: "USE_SUPPORT", alunoId: stApp.profile.alunoId, kind: "PISTA" }); AlunoSFX.play("taskOk"); };
+
+        document.getElementById("sideFeed").innerHTML = (snap.feed || []).map(function (f) {
+          const col = (f.cla && OVERPASS_CLANS[f.cla]) ? OVERPASS_CLANS[f.cla].cor : "var(--cyan)";
+          return `<div class="feed-item" style="border-left-color:${col};">${esc(f.txt)}</div>`;
+        }).join("");
+      }
+
+      function renderForensicAlert(snap) {
+        const zone = document.getElementById("forensicBannerZone");
+        const c = snap.myClanCase;
+        const me = snap.me || {};
+        if (c && snap.status === "ACTIVE") {
+          const alreadyTried = Array.isArray(c.triedIds) && c.triedIds.indexOf(me.id) !== -1;
+          const detCd = me.detCooldownLeft || 0;
+          const blocked = alreadyTried || detCd > 0 || (c.attemptsLeft || 0) <= 0;
+          const btnTxt = detCd > 0
+            ? ("Aguarde " + detCd + "s")
+            : (alreadyTried ? "Tentativa usada" : "🕵️ RESOLVER QUESTÃO-DETETIVE (" + c.attemptsLeft + " tent.)");
+          zone.innerHTML = `<div class="forensic-alert-card" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+            <div>
+              <strong style="color:var(--danger);">🚨 SABOTAGEM NA SUA EQUIPE!</strong>
+              <span style="margin-left:6px;">Alvo: <strong>${esc(c.victimName)}</strong> · ${esc(c.partialClue)} (${c.expiresInSec}s restantes)</span>
+            </div>
+            <button type="button" id="btnOpenForensic" class="btn btn-gold btn-sm" ${blocked ? "disabled" : ""}>${btnTxt}</button>
+          </div>`;
+          const btnOpen = document.getElementById("btnOpenForensic");
+          if (btnOpen && !blocked) {
+            btnOpen.onclick = function () {
+              AlunoSFX.play("bodyReport");
+              openForensicModal(snap.episodio, c);
+            };
+          }
+        } else {
+          zone.innerHTML = "";
+        }
+      }
+
+      function openForensicModal(ep, caseInfo) {
+        const pool = OVERPASS_BANK.questoes.filter(function (q) { return Number(q.episodio) === Number(ep); });
+        const q = pool[Math.floor(Math.random() * pool.length)] || OVERPASS_BANK.questoes[0];
+        const letters = ["A", "B", "C", "D"];
+        const body = document.getElementById("forensicQuestionBody");
+        body.innerHTML = `
+          <div style="font-size:12.5px; color:var(--gold); font-weight:700; margin-bottom:8px;">
+            ${caseInfo ? esc(caseInfo.partialClue) : ""} · Você tem 1 tentativa nesta investigação!
+          </div>
+          <p style="color:var(--ink-muted); margin:0 0 10px;">Acerte para <strong>limpar o efeito no seu colega</strong> e <strong>revelar no Telão quem foi o sabotador</strong>!</p>
+          <div class="question-stem">${esc(q.enunciado)}</div>
+          ${q.svgTipo ? '<div class="svg-diagram-box" style="margin:10px 0;">' + renderMathSvg(q.svgTipo, q.svgDados) + '</div>' : ''}
+          <div class="options-grid" style="margin-top:12px;">
+            ${q.alternativas.map(function (alt, idx) {
+              return `<button type="button" class="opt-btn btn-forensic-opt" data-idx="${idx}">
+                <span class="opt-letter">${letters[idx]}</span><span>${esc(alt)}</span>
+              </button>`;
+            }).join("")}
+          </div>
+          <div id="forensicRes" style="margin-top:12px;"></div>
+        `;
+        document.getElementById("modalForensic").style.display = "flex";
+        body.querySelectorAll(".btn-forensic-opt").forEach(function (b) {
+          b.onclick = function () {
+            body.querySelectorAll(".btn-forensic-opt").forEach(function (x) { x.disabled = true; });
+            const ok = Number(b.getAttribute("data-idx")) === Number(q.correta);
+            OverpassNet.dispatch({ type: "INVESTIGATE_CASE", alunoId: stApp.profile.alunoId, acertou: ok }, function (res) {
+              const rBox = document.getElementById("forensicRes");
+              if (!rBox) return;
+              if (res && res.revealed === true) {
+                AlunoSFX.play("detectiveWin");
+                rBox.innerHTML = `<div class="feedback-box ok"><strong>SABOTADOR DESMASCARADO: ${esc(res.authorLabel || "Rival")}!</strong> Penalidade aplicada e +${res.bonus || 160} pts para sua equipe!</div>`;
+              } else if (res && res.revealed === false) {
+                AlunoSFX.play("thud");
+                rBox.innerHTML = `<div class="feedback-box err"><strong>Pista perdida!</strong> Resposta correta: ${esc(q.alternativas[q.correta])}. Cooldown de 30s para próxima investigação.</div>`;
+              } else if (res && res.erro) {
+                rBox.innerHTML = `<div class="feedback-box err">${esc(res.erro)}</div>`;
+              } else {
+                rBox.innerHTML = `<div class="feedback-box ${ok ? "ok" : "err"}">${ok ? "Resposta enviada ao Telão — confira a revelação no mural!" : "Erro registrado — aguarde 30s de cooldown."}</div>`;
+              }
+              setTimeout(function () { document.getElementById("modalForensic").style.display = "none"; }, 2600);
+            });
+          };
+        });
+      }
+
+      function buildSabotageAlertHtml(snap) {
+        const me = snap.me;
+        if (!me || !me.debuff || snap.now >= me.debuff.until) return "";
+        const left = Math.max(1, Math.ceil((me.debuff.until - snap.now) / 1000));
+        const desc = me.debuff.kind === "DRENO"
+          ? "Dreno de Reator (-30% pts/estab.)"
+          : "Neblina Sensorial (opções embaralhadas)";
+        return `<div class="sab-alert-banner">
+          <span>⚠️ <strong>Você foi sabotado!</strong> ${esc(desc)} — você continua jogando normalmente!</span>
+          <span class="badge badge-magenta tabular" id="debuffLeftTxt">${left}s</span>
+        </div>`;
+      }
+
+      function setupNextTaskBinder(snap) {
+        if (stApp.pendingKeyFn) window.removeEventListener("keydown", stApp.pendingKeyFn);
+        const tAns = Date.now();
+        const nextNow = function () {
+          if (Date.now() < stApp.cooldownUntil) return;
+          if (stApp.pendingKeyFn) { window.removeEventListener("keydown", stApp.pendingKeyFn); stApp.pendingKeyFn = null; }
+          if (stApp.snap && stApp.snap.status === "ACTIVE") pickNextTask(stApp.snap);
+        };
+        const btn = document.getElementById("btnNextTask");
+        if (btn) btn.onclick = nextNow;
+        stApp.pendingKeyFn = function (e) {
+          if ((e.code === "Enter" || (e.code === "Space" && Date.now() - tAns > 450)) && Date.now() >= stApp.cooldownUntil) {
+            e.preventDefault();
+            nextNow();
+          }
+        };
+        window.addEventListener("keydown", stApp.pendingKeyFn);
+      }
+
+      function pickNextTask(snap) {
+        stApp.taskCounter = (stApp.taskCounter || 0) + 1;
+        stApp.taskStartedAt = Date.now();
+        stApp.nebulaAppliedForQ = null;
+
+        // Ciclo equilibrado (60–120s): 2 Questões + 1 Task Especial alternando Trava Binária / 3D
+        if (stApp.taskCounter % 3 === 0) {
+          stApp.specialTurn = (stApp.specialTurn || 0) + 1;
+          const locks = (OVERPASS_BANK.travasBinarias || []).filter(function (b) { return Number(b.episodio) === Number(snap.episodio); });
+          if (stApp.specialTurn % 2 === 1 && locks.length) {
+            stApp.currentQ = null;
+            stApp.currentBinary = locks[Math.floor(Math.random() * locks.length)];
+            stApp.answeredQ = false;
+            renderBinaryTaskStage(snap);
+            return;
+          }
+        }
+
+        stApp.currentBinary = null;
+        const list = OVERPASS_BANK.questoes.filter(function (q) { return Number(q.episodio) === Number(snap.episodio); });
+        let pool = (snap.episodio === 6 && snap.station && snap.station.furyActive)
+          ? list.filter(function (q) { return q.bonusPitagoras && !stApp.answeredIds[q.id]; })
+          : [];
+        if (!pool.length) {
+          pool = list.filter(function (q) { return !stApp.answeredIds[q.id]; });
+          if (!pool.length) { stApp.answeredIds = {}; pool = list; }
+        }
+        stApp.currentQ = pool[Math.floor(Math.random() * pool.length)];
+        stApp.answeredQ = false;
+        stApp.currentOrder = [0, 1, 2, 3];
+        renderTaskStage(snap);
+      }
+
+      function renderBinaryTaskStage(snap) {
+        const lock = stApp.currentBinary;
+        if (!lock) return;
+        Overpass3D.unmount();
+        Paintball3D.unmount();
+        const stage = document.getElementById("mainStage");
+        const sabAlert = buildSabotageAlertHtml(snap);
+        const myClan = snap.clans && snap.me && snap.clans[snap.me.cla];
+        const showHint = !!(stApp.profile.modoAee || (myClan && myClan.pistaBoostUntil > snap.now));
+        const rules = snap.rules || { tasksPerSab: 2 };
+
+        stage.innerHTML = `
+          ${sabAlert}
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <span class="badge badge-gold">TRAVA BINÁRIA COOPERATIVA · +180 PTS</span>
+              <span class="badge badge-cyan">${esc(lock.titulo)}</span>
+            </div>
+            <span style="font-size:12px; color:var(--gold); font-weight:700;">${rules.tasksPerSab || 2} Tasks = 1 Sabotagem</span>
+          </div>
+          <div class="binary-lock-box">
+            <div style="font-size:13.5px;"><strong>1.</strong> ${esc(lock.pistaAlfa)}</div>
+            <div style="font-size:13.5px;"><strong>2.</strong> ${esc(lock.pistaBeta)}</div>
+            ${showHint ? `<div class="feedback-box" style="border-left-color:var(--gold); font-size:13px;"><strong>Pista da Equipe:</strong> Resolva as duas etapas separadamente e combine conforme pedido no comando final.</div>` : ""}
+            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:4px;">
+              <input id="inpBinCode" class="input-neon" type="text" inputmode="numeric" placeholder="Digite o código numérico..." style="max-width:260px;" autocomplete="off">
+              <button type="button" id="btnSubmitBin" class="btn btn-green">DESTRAVAR SETOR →</button>
+            </div>
+          </div>
+          <div id="qFeedback"></div>
+        `;
+
+        const inp = document.getElementById("inpBinCode");
+        const btn = document.getElementById("btnSubmitBin");
+        const submitBin = function () {
+          if (stApp.answeredQ || Date.now() < stApp.cooldownUntil) return;
+          const val = (inp.value || "").trim().replace(",", ".");
+          if (!val) return;
+          stApp.answeredQ = true;
+          btn.disabled = true;
+          inp.disabled = true;
+          const ok = val === String(lock.resposta).trim();
+          const tempoMs = Date.now() - (stApp.taskStartedAt || Date.now());
+          if (ok) {
+            AlunoSFX.play("taskOk");
+            OverpassFX.burst(window.innerWidth * 0.42, window.innerHeight * 0.45, "#39FF88", 26);
+          } else {
+            AlunoSFX.play("thud");
+            stApp.cooldownUntil = Date.now() + 4000;
+          }
+          OverpassNet.dispatch({
+            type: "SUBMIT_TASK",
+            taskKind: "BINARY",
+            alunoId: stApp.profile.alunoId,
+            questaoId: lock.id,
+            descritor: "TRAVA_BINARIA",
+            tempoMs: tempoMs,
+            acertou: ok
+          }, function (res) {
+            const fb = document.getElementById("qFeedback");
+            if (!fb) return;
+            const ptsEarned = (res && res.pts != null) ? res.pts : (ok ? 180 : 0);
+            const sabMsg = (res && res.gainedSab)
+              ? ' · <strong style="color:var(--magenta);">⚡ PODER DE SABOTAGEM LIBERADO AO LADO!</strong>'
+              : "";
+            fb.innerHTML = `<div class="feedback-box ${ok ? "ok" : "err"}">
+              <strong>${ok ? "TRAVA DESTRAVADA (+" + ptsEarned + " pts)!" : "CÓDIGO INCORRETO (Resposta: " + esc(lock.resposta) + " · Aguarde 4s):"}</strong>${sabMsg}
+              <div style="margin-top:4px;">${esc(lock.explicacao)}</div>
+              <div style="margin-top:8px; text-align:right;">
+                <button type="button" id="btnNextTask" class="btn btn-primary btn-sm">Próxima Task (Enter) →</button>
+              </div>
+            </div>`;
+            setupNextTaskBinder(snap);
+          });
+        };
+        btn.onclick = submitBin;
+        inp.onkeydown = function (e) { if (e.key === "Enter") { e.preventDefault(); submitBin(); } };
+      }
+
+      function renderTaskStage(snap) {
+        const q = stApp.currentQ;
+        if (!q) return;
+        const stage = document.getElementById("mainStage");
+        const letters = ["A", "B", "C", "D"];
+        const optColors = ["#00F0FF", "#FF2A85", "#39FF88", "#FFB800"];
+        const myClan = snap.clans && snap.me && snap.clans[snap.me.cla];
+        const showHint = !!(stApp.profile.modoAee || (myClan && myClan.pistaBoostUntil > snap.now));
+        const mode3d = OVERPASS_3D_MODES[snap.episodio] || OVERPASS_3D_MODES[1];
+        const is3D = stApp.use3D && !stApp.profile.modoAee;
+        const rules = snap.rules || { tasksPerSab: 2 };
+
+        if (snap.me && snap.me.debuff && snap.now < snap.me.debuff.until && snap.me.debuff.kind === "NEBLINA" && !stApp.profile.modoAee && stApp.nebulaAppliedForQ !== q.id) {
+          stApp.nebulaAppliedForQ = q.id;
+          stApp.currentOrder = stApp.currentOrder.slice().sort(function () { return Math.random() - 0.5; });
+        }
+
+        const sabAlert = buildSabotageAlertHtml(snap);
+        const svgHtml = q.svgTipo ? `<div class="svg-diagram-box">${renderMathSvg(q.svgTipo, q.svgDados)}</div>` : "";
+        const hintSlot = `<div id="liveHintSlot">${showHint ? `<div class="feedback-box" style="border-left-color:var(--gold); font-size:13px;"><strong>Pista da Equipe:</strong> ${esc(q.dica)}</div>` : ""}</div>`;
+
+        if (is3D) {
+          stage.innerHTML = `
+            ${sabAlert}
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+              <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                <span class="badge badge-gold">TASK 3D · ${esc(mode3d.nome)}</span>
+                <span class="badge badge-cyan">${esc(q.topico)}</span>
+                <span class="badge badge-violet">${esc(q.descritor)}</span>
+              </div>
+            </div>
+            <div class="question-stem" style="font-size:16px;">${esc(q.enunciado)}</div>
+            ${svgHtml}
+            ${hintSlot}
+            <div class="arena-3d-wrap">
+              <canvas id="game3dCanvas" class="arena-3d-canvas" width="760" height="400"></canvas>
+              <div class="keys-strip">
+                <span><strong style="color:var(--cyan);">TECLADO:</strong> ${esc(mode3d.controles)}</span>
+                <span style="color:var(--gold); font-weight:700;">${rules.tasksPerSab || 2} Tasks = 1 Sabotagem</span>
+              </div>
+            </div>
+            <div class="alt-legend-grid" id="optsLegend">
+              ${stApp.currentOrder.map(function (origIdx, pos) {
+                return `<div class="alt-legend-pill" data-orig="${origIdx}" style="border-left:4px solid ${optColors[pos]};">
+                  <span style="font-weight:900; color:${optColors[pos]}; min-width:18px;">${letters[pos]}</span>
+                  <span>${esc(q.alternativas[origIdx])}</span>
+                </div>`;
+              }).join("")}
+            </div>
+            <div id="qFeedback"></div>
+          `;
+          Overpass3D.mount(document.getElementById("game3dCanvas"), snap.episodio, q, stApp.currentOrder, stApp.profile, {
+            onAnswer: function (origIdx, posIdx, extraEnergy) { submitTaskAnswer(origIdx, extraEnergy); }
+          });
+        } else {
+          Overpass3D.unmount();
+          stage.innerHTML = `
+            ${sabAlert}
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <span class="badge badge-cyan">${esc(q.topico)}</span>
+              <span class="badge badge-violet">${esc(q.descritor)}</span>
+            </div>
+            <div class="question-stem">${esc(q.enunciado)}</div>
+            ${svgHtml}
+            ${hintSlot}
+            <div class="options-grid" id="optsGrid">
+              ${stApp.currentOrder.map(function (origIdx, pos) {
+                return `<button type="button" class="opt-btn" data-orig="${origIdx}"><span class="opt-letter">${letters[pos]}</span><span>${esc(q.alternativas[origIdx])}</span></button>`;
+              }).join("")}
+            </div>
+            <div id="qFeedback"></div>
+          `;
+          stage.querySelectorAll(".opt-btn").forEach(function (b) {
+            b.onclick = function () { submitTaskAnswer(Number(b.getAttribute("data-orig")), 0); };
+          });
+        }
+      }
+
+      function submitTaskAnswer(origIdx, extraEnergy) {
+        if (stApp.answeredQ || Date.now() < stApp.cooldownUntil) return;
+        const q = stApp.currentQ;
+        stApp.answeredQ = true;
+        const ok = origIdx === Number(q.correta);
+        const tempoMs = Date.now() - (stApp.taskStartedAt || Date.now());
+        if (ok) {
+          stApp.answeredIds[q.id] = true;
+          AlunoSFX.play("taskOk");
+          OverpassFX.burst(window.innerWidth * 0.42, window.innerHeight * 0.45, "#39FF88", 24);
+        } else {
+          AlunoSFX.play("thud");
+          stApp.cooldownUntil = Date.now() + 4000;
+        }
+
+        document.querySelectorAll("#optsGrid .opt-btn, #optsLegend .alt-legend-pill").forEach(function (el) {
+          if (el.tagName === "BUTTON") el.disabled = true;
+          const idx = Number(el.getAttribute("data-orig"));
+          if (idx === Number(q.correta)) el.classList.add("opt-correct");
+          else if (idx === origIdx && !ok) el.classList.add("opt-wrong");
+        });
+
+        OverpassNet.dispatch({
+          type: "SUBMIT_TASK",
+          taskKind: "QUESTION",
+          alunoId: stApp.profile.alunoId,
+          questaoId: q.id,
+          descritor: q.descritor,
+          bonusPitagoras: !!q.bonusPitagoras,
+          bonusEnergia: extraEnergy || 0,
+          tempoMs: tempoMs,
+          acertou: ok
+        }, function (res) {
+          const fb = document.getElementById("qFeedback");
+          if (!fb) return;
+          const ptsEarned = (res && res.pts != null) ? res.pts : (ok ? 100 : 0);
+          const sabMsg = (res && res.gainedSab)
+            ? ' · <strong style="color:var(--magenta);">⚡ PODER DE SABOTAGEM LIBERADO AO LADO!</strong>'
+            : "";
+          fb.innerHTML = `<div class="feedback-box ${ok ? "ok" : "err"}">
+            <strong>${ok ? "TASK CONCLUÍDA (+" + ptsEarned + " pts)!" : "FALHA NA TASK (Aguarde 4s):"}</strong>${sabMsg}
+            <div style="margin-top:4px;">${esc(q.explicacao)}</div>
+            <div style="margin-top:8px; text-align:right;">
+              <button type="button" id="btnNextTask" class="btn btn-primary btn-sm">Próxima Task (Enter) →</button>
+            </div>
+          </div>`;
+          setupNextTaskBinder(stApp.snap);
+        });
+      }
+
+      /* ------------------------------------------------------------------
+         FASE BÔNUS RECREATIVA: ARENA PAINTBALL 3D (PURA DIVERSÃO EM EQUIPE)
+         ------------------------------------------------------------------ */
+      function renderPaintballStage() {
+        const stage = document.getElementById("mainStage");
+        stage.innerHTML = `
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+            <span class="badge badge-gold" style="font-size:12.5px;">🎨 BÔNUS RECREATIVO (SEM NOTA) — PAINTBALL 3D (2m30s)</span>
+            <span style="font-size:12px; color:var(--ink-muted);">Zero questões · Pinte chão e bunkers pela sua equipe!</span>
+          </div>
+          <div class="arena-3d-wrap">
+            <canvas id="paintCanvas" class="arena-3d-canvas" width="760" height="410"></canvas>
+            <div class="keys-strip">
+              <span><strong style="color:var(--cyan);">TECLADO:</strong> WASD / Setas: Correr entre Bunkers · Shift: Dash Esquiva · Espaço: Atirar Tinta!</span>
+              <span style="color:var(--gold); font-weight:800;">Recreativo · Sem Nota · 0 impacto no ranking escolar</span>
+            </div>
+          </div>
+        `;
+        Paintball3D.mount(document.getElementById("paintCanvas"), stApp.profile, function (hits) {
+          OverpassNet.dispatch({ type: "PAINT_SPLAT", alunoId: stApp.profile.alunoId, hits: hits });
+        });
+      }
+
+      function renderPauseOrEnd(snap) {
+        const stage = document.getElementById("mainStage");
+        if (snap.status === "PAUSED_BOARD") {
+          const proj = !!snap.projectedQuestionId;
+          stage.innerHTML = `<div style="text-align:center; padding:32px 12px;">
+            <span class="badge badge-gold">${proj ? "PROJEÇÃO DE RAIO-X ATIVA" : "REUNIÃO DE EMERGÊNCIA"}</span>
+            <h2 style="font-size:26px; margin-top:12px; color:var(--cyan);">${proj ? "📺 PROFESSOR PROJETOU QUESTÃO NO TELÃO — Acompanhem a resolução!" : "OLHEM PARA O TELÃO CENTRAL"}</h2>
+          </div>`;
+          return;
+        }
+        const clans = Object.keys(snap.clans || {}).map(function (c) { return snap.clans[c]; }).sort(function (a, b) {
+          return (b.stability - a.stability) || (b.score - a.score);
+        });
+        stage.innerHTML = `
+          <div style="text-align:center;">
+            <span class="badge ${snap.status === "VICTORY" ? "badge-green" : "badge-magenta"}">${snap.status === "VICTORY" ? "ESTAÇÃO ESTABILIZADA — VITÓRIA!" : "TEMPO ESGOTADO"}</span>
+            <h2 style="font-size:26px; margin-top:8px;">Classificação Competitiva das Equipes</h2>
+          </div>
+          <div style="display:flex; flex-direction:column; gap:8px;">
+            ${clans.map(function (c, i) {
+              const cor = OVERPASS_CLANS[c.id].cor;
+              return `<div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:6px; padding:10px 14px; background:var(--panel-2); border-radius:8px; border-left:4px solid ${cor};">
+                <strong>#${i + 1} Equipe ${c.nome}</strong>
+                <span class="tabular">${Math.round(c.stability || 0)}% estab. · ${c.score} pts · ${c.tasksDone} tasks · ${c.sabDealt || 0} sabotagens · ${c.unmasks || 0} detetives</span>
+              </div>`;
+            }).join("")}
+          </div>
+        `;
+      }
+
+      document.getElementById("btnToggle3D").onclick = function () {
+        stApp.use3D = !stApp.use3D;
+        this.textContent = stApp.use3D ? "3D: ON" : "3D: OFF";
+        this.classList.toggle("btn-primary", stApp.use3D);
+        if (stApp.snap && stApp.snap.status === "ACTIVE" && stApp.currentQ && !stApp.currentBinary) {
+          renderTaskStage(stApp.snap);
+        }
+      };
+      document.getElementById("btnSfx").onclick = function () {
+        const m = !AlunoSFX.isMuted();
+        AlunoSFX.setMuted(m);
+        this.textContent = m ? "SFX: OFF" : "SFX: ON";
+      };
+      document.getElementById("btnLeave").onclick = function () {
+        Overpass3D.unmount(); Paintball3D.unmount();
+        document.getElementById("screenGame").style.display = "none";
+        document.getElementById("screenEntry").style.display = "flex";
+      };
+      document.getElementById("btnCloseForensic").onclick = function () {
+        document.getElementById("modalForensic").style.display = "none";
+      };
+
+      setInterval(function () {
+        if (stApp.snap && (stApp.snap.status === "ACTIVE" || stApp.snap.status === "PAINTBALL")) {
+          stApp.snap.remainingSec = Math.max(0, (stApp.snap.remainingSec || 0) - 1);
+          document.getElementById("hudTimer").textContent = fmt(stApp.snap.remainingSec);
+          const debEl = document.getElementById("debuffLeftTxt");
+          if (debEl && stApp.snap.me && stApp.snap.me.debuff) {
+            const left = Math.max(0, Math.ceil((stApp.snap.me.debuff.until - Date.now()) / 1000));
+            debEl.textContent = left + "s";
+          }
+          if (stApp.snap.me && stApp.snap.me.sabCooldownLeft > 0) {
+            stApp.snap.me.sabCooldownLeft = Math.max(0, stApp.snap.me.sabCooldownLeft - 1);
+            const btnSab = document.getElementById("btnUseSabotage");
+            if (btnSab) {
+              btnSab.disabled = stApp.snap.me.sabCooldownLeft > 0;
+              btnSab.textContent = stApp.snap.me.sabCooldownLeft > 0
+                ? ("Recarga (" + stApp.snap.me.sabCooldownLeft + "s)")
+                : "⚡ SABOTAR EM SEGREDO";
+            }
+          }
+        }
+      }, 1000);
+
+      initEntry();
+    })();
+  </script>
+</body>
+</html>

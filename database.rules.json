@@ -1,0 +1,41 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "ping": {
+      ".read": true,
+      ".write": false
+    },
+    "rooms": {
+      "$sala": {
+        "hostAuth": {
+          ".read": "auth != null",
+          ".write": "auth != null && (!data.exists() || data.child('pinHash').val() === newData.child('pinHash').val())",
+          ".validate": "newData.hasChildren(['uid', 'pinHash']) && newData.child('uid').val() === auth.uid"
+        },
+        "privateState": {
+          ".read": "auth != null && auth.uid === root.child('rooms').child($sala).child('hostAuth').child('uid').val()",
+          ".write": "auth != null && auth.uid === root.child('rooms').child($sala).child('hostAuth').child('uid').val()"
+        },
+        "public": {
+          ".read": true,
+          ".write": "auth != null && auth.uid === root.child('rooms').child($sala).child('hostAuth').child('uid').val()"
+        },
+        "claims": {
+          "$alunoId": {
+            ".read": false,
+            ".write": "!data.exists() && newData.isString() && newData.val().length >= 20 && newData.val().length <= 80"
+          }
+        },
+        "inbox": {
+          ".read": "auth != null && auth.uid === root.child('rooms').child($sala).child('hostAuth').child('uid').val()",
+          "$alunoId": {
+            "$msgId": {
+              ".write": "(auth != null && auth.uid === root.child('rooms').child($sala).child('hostAuth').child('uid').val()) || (!data.exists() && newData.hasChildren(['ck', 'type', 'ts']) && newData.child('ck').val() === root.child('rooms').child($sala).child('claims').child($alunoId).val())"
+            }
+          }
+        }
+      }
+    }
+  }
+}
