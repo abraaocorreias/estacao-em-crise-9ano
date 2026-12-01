@@ -238,11 +238,21 @@
         return String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
       }
 
+      function stopBotsIfRunning() {
+        if (botTimer) {
+          clearInterval(botTimer);
+          botTimer = null;
+          const b = document.getElementById("btnSimBots");
+          if (b) b.textContent = "Simular 36";
+        }
+      }
+
       function init() {
         const selSala = document.getElementById("selSala");
         selSala.value = sala;
         document.getElementById("footerRoom").textContent = sala;
         selSala.onchange = function () {
+          stopBotsIfRunning();
           sala = this.value;
           document.getElementById("footerRoom").textContent = sala;
           OverpassNet.initHost(sala, render);
@@ -253,7 +263,9 @@
           return `<option value="${ep.numero}">Aula ${ep.numero}: ${esc(ep.titulo)} (${esc(ep.periodo)})</option>`;
         }).join("");
         selEp.onchange = function () {
-          OverpassNet.dispatch({ type: "HOST_CMD", cmd: "SELECT_EPISODE", episodio: Number(this.value) });
+          const epNum = Number(this.value);
+          this.blur();
+          OverpassNet.dispatch({ type: "HOST_CMD", cmd: "SELECT_EPISODE", episodio: epNum });
         };
 
         document.querySelectorAll(".timer-preset").forEach(function (b) {
@@ -288,6 +300,7 @@
         };
 
         document.getElementById("btnPause").onclick = function () {
+          if (!snapNow || (snapNow.status !== "ACTIVE" && snapNow.status !== "PAINTBALL" && snapNow.status !== "PAUSED_BOARD")) return;
           OverpassNet.dispatch({ type: "HOST_CMD", cmd: "TOGGLE_PAUSE" });
         };
 
@@ -417,6 +430,7 @@
 
         document.getElementById("btnReset").onclick = function () {
           if (!confirm("Resetar a sala " + sala + " para o Lobby (mantendo campanha)?")) return;
+          stopBotsIfRunning();
           OverpassNet.dispatch({ type: "HOST_CMD", cmd: "RESET_ROOM", episodio: Number(selEp.value), duracaoMin: 35, keepCampaign: true });
         };
 
@@ -497,7 +511,8 @@
         snapNow = snap;
         TelaoMusic.setMood(snap.status === "PAINTBALL" ? "paintball" : (snap.status === "ACTIVE" ? (snap.climax ? "climax" : "mission") : "lobby"));
 
-        document.getElementById("selEpisodio").value = String(snap.episodio);
+        const selEpEl = document.getElementById("selEpisodio");
+        if (document.activeElement !== selEpEl) selEpEl.value = String(snap.episodio);
         document.getElementById("onlineBadge").textContent = snap.totalPlayers + " conectados";
         document.getElementById("centerTimer").textContent = fmt(snap.remainingSec);
         document.getElementById("cloudResumeBadge").style.display = snap.resumedFromCloud ? "inline-flex" : "none";

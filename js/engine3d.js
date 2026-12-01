@@ -346,7 +346,7 @@ const Overpass3D = (function () {
     if (modeId === "fallguys_platforms") {
       return {
         px: 0, pz: 6.4, py: 0, vy: 0, walkPhase: 0,
-        roundTimer: 11.5, collapsed: false, collapseDrop: 0,
+        roundTimer: 28.0, collapsed: false, collapseDrop: 0,
         bots: [
           { x: -3.6, z: 8.0, tx: -4.0, tz: 8.5, cor: "#00F0FF", ph: 0 },
           { x: 2.6,  z: 9.2, tx: 1.4,  tz: 9.5, cor: "#FF2A85", ph: 1.5 },
@@ -760,7 +760,7 @@ const Overpass3D = (function () {
 
     // Muralha de Portais 3D (A, B, C, D)
     if (!s.answeredLock) {
-      s.portalZ -= (s.speed * 0.33) * dt;
+      s.portalZ -= (s.speed * 0.14) * dt;
       if (s.portalZ < 3.6) {
         spawn3DSparks(s, laneXs[s.lane], -0.8, 4.0, OPT_COLORS[s.lane], 20);
         triggerOption(s.lane, s.energyBonus);

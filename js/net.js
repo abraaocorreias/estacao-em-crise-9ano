@@ -40,8 +40,12 @@ const OverpassNet = (function () {
   let hostAuth = { idToken: "", refreshToken: "", uid: "", expiresAt: 0 };
   let hostPersistTimer = null;
   let hostInboxTimer = null;
+  let hostClockTimer = null;
   let hostPublicThrottle = null;
   let hostDirtyPrivate = false;
+  let pubInFlight = false;
+  let pubQueued = false;
+  let privInFlight = false;
   let processedMsgIds = {};
   let resumedFromCloud = false;
   let hostReadyPromise = null;
@@ -49,7 +53,20 @@ const OverpassNet = (function () {
   let clientSse = null;
   let clientPollTimer = null;
   let clientPullNowFn = null;
+  let lastRemoteSig = "";
   let claimPromises = {};
+
+  async function fetchWithTimeout(url, opts, timeoutMs) {
+    const ms = timeoutMs || 8000;
+    if (typeof AbortController === "undefined") return fetch(url, opts);
+    const ctrl = new AbortController();
+    const tid = setTimeout(function () { ctrl.abort(); }, ms);
+    try {
+      return await fetch(url, Object.assign({}, opts || {}, { signal: ctrl.signal }));
+    } finally {
+      clearTimeout(tid);
+    }
+  }
 
   try { bc = new BroadcastChannel("overpass_crisis_v2"); } catch (e) {}
   try {
@@ -144,7 +161,7 @@ const OverpassNet = (function () {
       projectedQuestionId: null,
       updatedAt: Date.now(),
       rules: keepCampaignFrom && keepCampaignFrom.rules ? Object.assign(defaultRules(), keepCampaignFrom.rules) : defaultRules(),
-      timer: { durationSec: durSec, startedAt: 0, remainingSec: durSec },
+      timer: { durationSec: durSec, matchDurationSec: durSec, startedAt: 0, remainingSec: durSec },
       station: {
         threatName: THREAT_NAMES[m.numero] || "Ameaça Orbital",
         bossNome: m.bossNome,
@@ -223,9 +240,10 @@ const OverpassNet = (function () {
     st.status = st.status || "LOBBY";
     st.rules = Object.assign(defaultRules(), st.rules || {});
     if (!st.timer || typeof st.timer !== "object") {
-      st.timer = { durationSec: 2100, startedAt: 0, remainingSec: 2100 };
+      st.timer = { durationSec: 2100, matchDurationSec: 2100, startedAt: 0, remainingSec: 2100 };
     } else {
       st.timer.durationSec = Number(st.timer.durationSec) || 2100;
+      st.timer.matchDurationSec = Math.max(180, Number(st.timer.matchDurationSec) || (st.status === "PAINTBALL" ? 2100 : st.timer.durationSec));
       st.timer.startedAt = Number(st.timer.startedAt) || 0;
       st.timer.remainingSec = Math.max(0, Number(st.timer.remainingSec != null ? st.timer.remainingSec : st.timer.durationSec));
     }
@@ -806,7 +824,8 @@ const OverpassNet = (function () {
         Object.keys(st).forEach(function (k) { delete st[k]; });
         Object.assign(st, nextSt);
       } else if (cmd === "SELECT_EPISODE") {
-        const nextSt = createRoomState(st.sala, action.episodio, Math.round(st.timer.durationSec / 60), st);
+        const mDurMin = Math.max(10, Math.round((st.timer.matchDurationSec || 2100) / 60));
+        const nextSt = createRoomState(st.sala, action.episodio, mDurMin, st);
         Object.keys(st).forEach(function (k) { delete st[k]; });
         Object.assign(st, nextSt);
         addFeed(st, "sys", "Episódio " + st.episodio + " carregado mantendo equipes, campanha e poderes guardados!", null);
@@ -822,6 +841,7 @@ const OverpassNet = (function () {
         const curRem = calcRemaining(st, now);
         const newDur = Math.max(180, (Number(action.duracaoMin) || 35) * 60);
         st.timer.durationSec = newDur;
+        st.timer.matchDurationSec = newDur;
         st.timer.remainingSec = action.keepElapsed && st.status === "ACTIVE" ? Math.min(newDur, curRem) : newDur;
         if (st.status === "ACTIVE" || st.status === "PAINTBALL") st.timer.startedAt = now;
       } else if (cmd === "ADD_TIME") {
@@ -831,8 +851,10 @@ const OverpassNet = (function () {
         addFeed(st, "sys", "Professor adicionou +" + (action.deltaMin || 2) + " min ao relógio da Estação.", null);
       } else if (cmd === "START_MATCH") {
         if (action.autoBalance) runAutoBalance(st);
-        if (st.status === "VICTORY" || st.status === "DEFEAT" || calcRemaining(st, now) <= 60) {
-          st.timer.remainingSec = Math.max(180, st.timer.durationSec || 2100);
+        if (st.status === "PAINTBALL" || st.status === "VICTORY" || st.status === "DEFEAT" || calcRemaining(st, now) <= 60) {
+          const mDur = Math.max(180, st.timer.matchDurationSec || 2100);
+          st.timer.durationSec = mDur;
+          st.timer.remainingSec = mDur;
           st.climax = false;
           st.station.furyActive = false;
         }
@@ -1023,11 +1045,11 @@ const OverpassNet = (function () {
 
     if (hostAuth.refreshToken) {
       try {
-        const r = await fetch("https://securetoken.googleapis.com/v1/token?key=" + encodeURIComponent(fbCfg.apiKey), {
+        const r = await fetchWithTimeout("https://securetoken.googleapis.com/v1/token?key=" + encodeURIComponent(fbCfg.apiKey), {
           method: "POST",
           headers: { "Content-Type": "application/x-www-form-urlencoded" },
           body: "grant_type=refresh_token&refresh_token=" + encodeURIComponent(hostAuth.refreshToken)
-        });
+        }, 8000);
         if (r.ok) {
           const d = await r.json();
           hostAuth = {
@@ -1042,11 +1064,11 @@ const OverpassNet = (function () {
       } catch (e) {}
     }
 
-    const r2 = await fetch("https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=" + encodeURIComponent(fbCfg.apiKey), {
+    const r2 = await fetchWithTimeout("https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=" + encodeURIComponent(fbCfg.apiKey), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ returnSecureToken: true })
-    });
+    }, 8000);
     if (!r2.ok) throw new Error("Falha em Firebase Anonymous Auth REST (" + r2.status + "). Ative Anonymous Auth no console Firebase.");
     const d2 = await r2.json();
     hostAuth = {
@@ -1066,14 +1088,14 @@ const OverpassNet = (function () {
     const base = trimSlash(fbCfg.dbUrl);
     const pinHash = await sha256Hex("overpass_pin_v2::" + (fbCfg.profPin || "REMI2026"));
 
-    await fetch(base + "/rooms/" + room + "/hostAuth.json?auth=" + encodeURIComponent(token), {
+    await fetchWithTimeout(base + "/rooms/" + room + "/hostAuth.json?auth=" + encodeURIComponent(token), {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ uid: hostAuth.uid, pinHash: pinHash, updatedAt: Date.now() })
-    });
+    }, 8000);
 
     // Tenta retomar estado completo persistido anteriormente no Firebase (Condição 2!)
-    const res = await fetch(base + "/rooms/" + room + "/privateState.json?auth=" + encodeURIComponent(token));
+    const res = await fetchWithTimeout(base + "/rooms/" + room + "/privateState.json?auth=" + encodeURIComponent(token), {}, 8000);
     if (res.ok) {
       const saved = await res.json();
       if (saved && saved.version === 2 && saved.sala === room) {
@@ -1095,40 +1117,57 @@ const OverpassNet = (function () {
   }
 
   async function persistPrivateNow() {
-    if (role !== "host" || !state || !fbCfg.dbUrl || !fbCfg.apiKey) return;
+    if (role !== "host" || !state || !fbCfg.dbUrl || !fbCfg.apiKey || privInFlight) return;
+    privInFlight = true;
     try {
       const token = await ensureHostIdToken();
       const snapToSave = Object.assign({}, state);
+      snapToSave.logs = Array.isArray(state.logs) ? state.logs.slice(-100) : [];
       if (snapToSave.status === "ACTIVE" || snapToSave.status === "PAINTBALL") {
         snapToSave.timer = Object.assign({}, state.timer, {
           remainingSec: calcRemaining(state, Date.now()),
           startedAt: Date.now()
         });
       }
-      await fetch(trimSlash(fbCfg.dbUrl) + "/rooms/" + state.sala + "/privateState.json?auth=" + encodeURIComponent(token), {
+      await fetchWithTimeout(trimSlash(fbCfg.dbUrl) + "/rooms/" + state.sala + "/privateState.json?auth=" + encodeURIComponent(token), {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(snapToSave)
-      });
+      }, 8000);
       hostDirtyPrivate = false;
-    } catch (e) {}
+    } catch (e) {
+    } finally {
+      privInFlight = false;
+    }
   }
 
   async function publishPublicNow() {
     if (role !== "host" || !state || !fbCfg.dbUrl || !fbCfg.apiKey) return;
+    if (pubInFlight) {
+      pubQueued = true;
+      return;
+    }
+    pubInFlight = true;
     try {
       const token = await ensureHostIdToken();
       const pub = buildPublicBase(state, Date.now());
       pub.updatedAt = Date.now();
-      await fetch(trimSlash(fbCfg.dbUrl) + "/rooms/" + state.sala + "/public.json?auth=" + encodeURIComponent(token), {
+      await fetchWithTimeout(trimSlash(fbCfg.dbUrl) + "/rooms/" + state.sala + "/public.json?auth=" + encodeURIComponent(token), {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(pub)
-      });
-    } catch (e) {}
+      }, 8000);
+    } catch (e) {
+    } finally {
+      pubInFlight = false;
+      if (pubQueued) {
+        pubQueued = false;
+        publishPublicNow();
+      }
+    }
   }
 
-  function scheduleHostBroadcast(forceImmediatePrivate) {
+  function scheduleHostBroadcast(forceImmediate) {
     if (!state) return;
     saveLocal(state);
     if (bc) bc.postMessage({ kind: "STATE", sala: state.sala });
@@ -1136,12 +1175,18 @@ const OverpassNet = (function () {
 
     if (role === "host" && fbCfg.dbUrl && fbCfg.apiKey) {
       hostDirtyPrivate = true;
-      if (forceImmediatePrivate) persistPrivateNow();
-      if (!hostPublicThrottle) {
+      if (forceImmediate) {
+        if (hostPublicThrottle) {
+          clearTimeout(hostPublicThrottle);
+          hostPublicThrottle = null;
+        }
+        persistPrivateNow();
+        publishPublicNow();
+      } else if (!hostPublicThrottle) {
         hostPublicThrottle = setTimeout(function () {
           hostPublicThrottle = null;
           publishPublicNow();
-        }, 220);
+        }, 300);
       }
     }
   }
@@ -1153,7 +1198,7 @@ const OverpassNet = (function () {
       if (hostReadyPromise) await hostReadyPromise;
       const token = await ensureHostIdToken();
       const base = trimSlash(fbCfg.dbUrl);
-      const r = await fetch(base + "/rooms/" + currentRoom + "/inbox.json?auth=" + encodeURIComponent(token));
+      const r = await fetchWithTimeout(base + "/rooms/" + currentRoom + "/inbox.json?auth=" + encodeURIComponent(token), {}, 8000);
       if (!r.ok) return;
       const inbox = await r.json();
       if (!inbox || typeof inbox !== "object") return;
@@ -1172,6 +1217,7 @@ const OverpassNet = (function () {
 
       normalizeState(state);
       let mutated = false;
+      const deleteMap = {};
       for (let i = 0; i < batch.length; i++) {
         const item = batch[i];
         const key = item.aid + "::" + item.mid;
@@ -1185,9 +1231,24 @@ const OverpassNet = (function () {
             console.warn("[Overpass Host action]", act.type, actErr);
           }
         }
-        fetch(base + "/rooms/" + currentRoom + "/inbox/" + encodeURIComponent(item.aid) + "/" + encodeURIComponent(item.mid) + ".json?auth=" + encodeURIComponent(token), {
-          method: "DELETE"
-        }).catch(function () {});
+        deleteMap[item.aid + "/" + item.mid] = null;
+      }
+
+      const procKeys = Object.keys(processedMsgIds);
+      if (procKeys.length > 1500) {
+        procKeys.sort(function (a, b) { return processedMsgIds[a] - processedMsgIds[b]; })
+          .slice(0, procKeys.length - 800)
+          .forEach(function (k) { delete processedMsgIds[k]; });
+      }
+
+      // 1 única requisição PATCH atômica para limpar todas as mensagens consumidas!
+      const delRes = await fetchWithTimeout(base + "/rooms/" + currentRoom + "/inbox.json?auth=" + encodeURIComponent(token), {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(deleteMap)
+      }, 8000);
+      if (!delRes.ok) {
+        console.warn("[Overpass PATCH inbox]", delRes.status);
       }
       if (mutated) scheduleHostBroadcast(false);
     } catch (e) {
@@ -1221,22 +1282,36 @@ const OverpassNet = (function () {
 
     if (hostPersistTimer) clearInterval(hostPersistTimer);
     if (hostInboxTimer) clearInterval(hostInboxTimer);
+    if (hostClockTimer) clearInterval(hostClockTimer);
     hostReadyPromise = null;
+
+    // Relógio autoritativo do Host: encerra ou ativa Clímax na nuvem automaticamente quando o tempo zera!
+    hostClockTimer = setInterval(function () {
+      if (role !== "host" || !state) return;
+      if (state.status !== "ACTIVE" && state.status !== "PAINTBALL") return;
+      const now = Date.now();
+      const prevStatus = state.status;
+      const prevClimax = !!state.climax;
+      housekeep(state, now);
+      if (state.status !== prevStatus || !!state.climax !== prevClimax) {
+        scheduleHostBroadcast(true);
+      }
+    }, 1000);
 
     if (fbCfg.dbUrl && fbCfg.apiKey) {
       hostReadyPromise = claimHostAndResumeRoom(currentRoom).catch(function (e) {
         console.warn("[Overpass claimHost]", e);
         return false;
       });
-      hostInboxTimer = setInterval(pollHostInbox, 800);
-      // Persiste estado completo no Firebase a cada 4 segundos (Condição 2!)
+      hostInboxTimer = setInterval(pollHostInbox, 1200);
+      // Persiste estado completo no Firebase a cada 6 segundos (Condição 2!)
       hostPersistTimer = setInterval(function () {
         if (!state) return;
         if (hostDirtyPrivate || state.status === "ACTIVE" || state.status === "PAINTBALL") {
           persistPrivateNow();
           publishPublicNow();
         }
-      }, 4000);
+      }, 6000);
     }
 
     notifyListeners();
@@ -1249,11 +1324,11 @@ const OverpassNet = (function () {
     if (claimPromises[key]) return claimPromises[key];
     claimPromises[key] = (async function () {
       try {
-        const r = await fetch(trimSlash(fbCfg.dbUrl) + "/rooms/" + room + "/claims/" + encodeURIComponent(alunoId) + ".json", {
+        const r = await fetchWithTimeout(trimSlash(fbCfg.dbUrl) + "/rooms/" + room + "/claims/" + encodeURIComponent(alunoId) + ".json", {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(clientSecret)
-        });
+        }, 8000);
         return r.ok || r.status === 401;
       } catch (e) {
         delete claimPromises[key];
@@ -1263,22 +1338,34 @@ const OverpassNet = (function () {
     return claimPromises[key];
   }
 
+  function makeRemoteSig(pub) {
+    if (!pub) return "";
+    const f0 = (pub.feed && pub.feed[0]) ? pub.feed[0].t : 0;
+    return [pub.updatedAt || 0, pub.status, pub.episodio, pub.totalPlayers || 0, !!pub.climax, pub.projectedQuestionId || "", f0].join("|");
+  }
+
   function startClientRemoteSync() {
     if (clientSse) { try { clientSse.close(); } catch (e) {} clientSse = null; }
     if (clientPollTimer) { clearInterval(clientPollTimer); clientPollTimer = null; }
     clientPullNowFn = null;
+    lastRemoteSig = "";
     if (!fbCfg.dbUrl) return;
 
     const url = trimSlash(fbCfg.dbUrl) + "/rooms/" + currentRoom + "/public.json";
+    const applyRemote = function (pub) {
+      if (!pub || !pub.sala) return;
+      const sig = makeRemoteSig(pub);
+      if (sig === lastRemoteSig) return;
+      lastRemoteSig = sig;
+      remotePublicSnap = pub;
+      notifyListeners();
+    };
+
     const pullOnce = function () {
-      fetch(url)
+      fetchWithTimeout(url, {}, 7000)
         .then(function (r) { return r.ok ? r.json() : null; })
-        .then(function (pub) {
-          if (pub && pub.sala) {
-            remotePublicSnap = pub;
-            notifyListeners();
-          }
-        }).catch(function () {});
+        .then(applyRemote)
+        .catch(function () {});
     };
     clientPullNowFn = pullOnce;
 
@@ -1289,8 +1376,7 @@ const OverpassNet = (function () {
           try {
             const msg = JSON.parse(ev.data);
             if (msg && msg.path === "/" && msg.data && msg.data.sala) {
-              remotePublicSnap = msg.data;
-              notifyListeners();
+              applyRemote(msg.data);
             } else if (msg && msg.path && msg.path !== "/") {
               pullOnce();
             }
@@ -1300,7 +1386,7 @@ const OverpassNet = (function () {
     }
 
     pullOnce();
-    clientPollTimer = setInterval(pullOnce, 1600);
+    clientPollTimer = setInterval(pullOnce, 2800);
   }
 
   function initClient(room, alunoId, onUpdate) {
@@ -1308,6 +1394,7 @@ const OverpassNet = (function () {
     currentRoom = cleanRoom(room);
     myId = alunoId;
     remotePublicSnap = null;
+    lastRemoteSig = "";
     state = loadLocal(currentRoom);
     if (onUpdate && listeners.indexOf(onUpdate) === -1) listeners.push(onUpdate);
 
@@ -1352,11 +1439,11 @@ const OverpassNet = (function () {
           ts: Date.now(),
           payload: action
         };
-        return fetch(trimSlash(fbCfg.dbUrl) + "/rooms/" + currentRoom + "/inbox/" + encodeURIComponent(myId) + "/" + msgId + ".json", {
+        return fetchWithTimeout(trimSlash(fbCfg.dbUrl) + "/rooms/" + currentRoom + "/inbox/" + encodeURIComponent(myId) + "/" + msgId + ".json", {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body)
-        });
+        }, 8000);
       }).then(function (r) {
         if (r && r.status === 401) {
           console.warn("[Overpass dispatch] HTTP 401 no /inbox — claim anterior divergente.");
@@ -1364,7 +1451,7 @@ const OverpassNet = (function () {
           return;
         }
         if (r && r.ok && clientPullNowFn) {
-          setTimeout(clientPullNowFn, 950);
+          setTimeout(clientPullNowFn, 900);
         }
         if (cb) cb({ ok: !!(r && r.ok), status: r ? r.status : 0, erro: (r && r.ok) ? null : ("Erro HTTP " + (r ? r.status : 0)) });
       }).catch(function () {
