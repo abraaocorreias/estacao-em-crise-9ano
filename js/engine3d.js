@@ -1,44 +1,44 @@
 /* ============================================================================
-   OPERAÇÃO OVERPASS — Motor 3D v2 (HiDPI Retina · Iluminação 3D · 60 FPS)
-   5 Jogabilidades 3D por Aula + Saturno 3D Ocluído em Duas Camadas no Telão
+   OPERAÇÃO OVERPASS — Motor 3D v3 (HiDPI Retina · Sem Pressão · Mouse + Teclado)
+   6 Jogabilidades 3D Acessíveis por Aula + Trava de Leitura + Telão Orbital
    Zero dependências externas · 100% offline para Chromebooks SEDUC-AL
    ============================================================================ */
 const OVERPASS_3D_MODES = {
   1: {
     id: "starfox",
     nome: "Star Fox 3D — Anéis de Saturno",
-    controles: "WASD/Setas: Pilotar · Espaço: Laser (meteoros = +Energia!) · Shift: Barrel Roll",
-    objetivo: "Destrua meteoros para ganhar Energia e atire/atravesse o Portão 3D (A–D) com a resposta certa!"
+    controles: "← → / A D ou Mouse: Escolher Portal (A–D) · Espaço ou Clique: Disparar Laser",
+    objetivo: "Leia com calma, escolha o Portal 3D (A–D) certo e dispare o laser com Espaço ou Clique!"
   },
   2: {
     id: "runner",
-    nome: "Overpass Runner 3D (Subway / Crash)",
-    controles: "← →/AD: Pistas · ↑/Espaço: Pular TNT · ↓/S: Deslizar Laser · Shift: Giro Crash",
-    objetivo: "Pule TNT, deslize sob lasers, gire (Shift) nas Caixas ⚡ (+Energia) e cruze o Portal certo (A–D)!"
+    nome: "Pista Turbo 3D — 4 Faixas",
+    controles: "← → / A D ou Mouse: Trocar Faixa (A–D) · Espaço ou Clique: Turbo no Portal",
+    objetivo: "Troque para a faixa certa (A–D) e acione o Turbo com Espaço ou Clique no portal!"
   },
   3: {
     id: "fallguys_platforms",
     nome: "Fall Guys 3D — Ponte do Abismo",
-    controles: "WASD/Setas: Correr · Espaço: Pular · Shift: Travar Plataforma Agora (+15 Energia!)",
-    objetivo: "Corra para a Plataforma (A–D) correta antes da queda — aperte Shift se já souber para ganhar bônus!"
+    controles: "← → / A D ou Mouse: Ir à Plataforma (A–D) · Espaço ou Clique: Travar Plataforma",
+    objetivo: "Leve seu tripulante à Plataforma (A–D) certa e aperte Espaço ou Clique para travar!"
   },
   4: {
-    id: "fallguys_carry",
-    nome: "Fall Guys 3D — Corrida de Blocos",
-    controles: "WASD/Setas: Correr · Espaço: Pegar/Entregar Cubo · Shift: Pular Barra Giratória",
-    objetivo: "Pegue o Cubo certo (A–D), pule a barra giratória com Shift e entregue na Zona do seu Clã!"
+    id: "orbital_radar",
+    nome: "Radar Orbital 3D — Mira Satélite",
+    controles: "← → / A D ou Mouse: Mirar Satélite (A–D) · Espaço ou Clique: Disparar Feixe",
+    objetivo: "Alinhe a mira cartesiana no Satélite (A–D) correto e dispare o feixe com Espaço ou Clique!"
   },
   5: {
-    id: "voxel_forge",
-    nome: "Voxel Forge 3D (Estilo Minecraft)",
-    controles: "WASD/Setas: Andar na Ilha Voxel · Q/E: Girar Câmera 3D · Espaço: Picareta Neon",
-    objetivo: "Caminhe com seu construtor 3D até o Pilar Voxel (A–D) correto e minere com Espaço!"
+    id: "crystal_dome",
+    nome: "Domo de Cristais 3D — Forja Geométrica",
+    controles: "← → / A D ou Mouse: Escolher Cristal (A–D) · Espaço ou Clique: Energizar Domo",
+    objetivo: "Selecione o Cristal Geométrico (A–D) correto e energize o Domo com Espaço ou Clique!"
   },
   6: {
     id: "starfox_finale",
     nome: "Assalto Final 3D — Portal de Saturno",
-    controles: "WASD/Setas: Pilotar · Espaço: Mega-Laser · Shift: Barrel Roll",
-    objetivo: "Ataque final nos Anéis de Saturno! Rompa os núcleos e ative a Ruptura Pitagórica (D10 · 3×)!"
+    controles: "← → / A D ou Mouse: Escolher Portal (A–D) · Espaço ou Clique: Mega-Laser",
+    objetivo: "Ataque final nos Anéis de Saturno! Escolha o Portal (A–D) correto e dispare o Mega-Laser!"
   }
 };
 
@@ -86,8 +86,13 @@ const Overpass3D = (function () {
   let profile = null;
   let lastTs = 0;
   let state = null;
+  let readLocked = false;
+  let hoverIdx = -1;
   let keydownFn = null;
   let keyupFn = null;
+  let mousemoveFn = null;
+  let mouseleaveFn = null;
+  let clickFn = null;
   let logicalW = 760;
   let logicalH = 400;
 
@@ -308,45 +313,39 @@ const Overpass3D = (function () {
 
     if (modeId === "starfox" || modeId === "starfox_finale") {
       const stars = [];
-      for (let i = 0; i < 110; i++) {
+      for (let i = 0; i < 95; i++) {
         stars.push({ x: (Math.random() - 0.5) * 48, y: (Math.random() - 0.5) * 28, z: 2 + Math.random() * 48 });
       }
       const meteors = [];
-      for (let m = 0; m < 9; m++) {
-        meteors.push({ x: (Math.random() - 0.5) * 13, y: (Math.random() - 0.5) * 5.2, z: 11 + m * 4.2, r: 0.55 + Math.random() * 0.3, rot: Math.random() * 6 });
+      for (let m = 0; m < 6; m++) {
+        meteors.push({ x: (Math.random() - 0.5) * 14, y: (Math.random() - 0.5) * 5.2, z: 12 + m * 6.0, r: 0.48 + Math.random() * 0.25, rot: Math.random() * 6 });
       }
       return {
-        shipX: 0, shipY: -0.9, roll: 0, barrelT: 0,
+        shipX: -4.2, targetLane: 0, shipY: -0.6, roll: 0, barrelT: 0,
         lasers: [], stars: stars, meteors: meteors, exhaust: [], sparks: [],
-        gatesZ: 35, answeredLock: false, shotCd: 0, energyBonus: 0,
+        gatesZ: 15.0, answeredLock: false, shotCd: 0, energyBonus: 0,
         flashMsg: "", flashT: 0, visor: visor, hat: hat, trail: trail,
         finale: modeId === "starfox_finale"
       };
     }
 
     if (modeId === "runner") {
-      const obstacles = [];
-      for (let k = 0; k < 7; k++) {
-        const r = k % 3;
-        obstacles.push({
-          lane: Math.floor(Math.random() * 4),
-          z: 10 + k * 4.8,
-          kind: r === 0 ? "tnt" : (r === 1 ? "energy" : "laser_high"),
-          hit: false
-        });
+      const orbs = [];
+      for (let k = 0; k < 6; k++) {
+        orbs.push({ lane: k % 4, z: 9 + k * 5.5, collected: false });
       }
       return {
-        lane: 1, laneX: -1.2, y: 0, vy: 0, slideT: 0, spinT: 0,
-        runPhase: 0, trackOffset: 0, speed: 13.0, obstacles: obstacles, sparks: [],
-        portalZ: 40, answeredLock: false, energyBonus: 0,
+        lane: 0, laneX: -3.6, runPhase: 0, trackOffset: 0, speed: 12.0,
+        orbs: orbs, sparks: [], turboAnim: 0, chosenLane: -1,
+        portalZ: 15.5, answeredLock: false, energyBonus: 0,
         flashMsg: "", flashT: 0, visor: visor, hat: hat, trail: trail
       };
     }
 
     if (modeId === "fallguys_platforms") {
       return {
-        px: 0, pz: 6.4, py: 0, vy: 0, walkPhase: 0,
-        roundTimer: 28.0, collapsed: false, collapseDrop: 0,
+        px: -4.2, targetPlat: 0, pz: 8.6, py: 0, vy: 0, walkPhase: 0,
+        collapsed: false, collapseDrop: 0, chosenPlat: -1,
         bots: [
           { x: -3.6, z: 8.0, tx: -4.0, tz: 8.5, cor: "#00F0FF", ph: 0 },
           { x: 2.6,  z: 9.2, tx: 1.4,  tz: 9.5, cor: "#FF2A85", ph: 1.5 },
@@ -358,36 +357,24 @@ const Overpass3D = (function () {
       };
     }
 
-    if (modeId === "fallguys_carry") {
+    if (modeId === "orbital_radar") {
       return {
-        px: 0, pz: 5.2, py: 0, vy: 0, walkPhase: 0, carrying: -1,
-        cubes: [
-          { pos: 0, x: -4.2, z: 10.6 },
-          { pos: 1, x: -1.4, z: 11.9 },
-          { pos: 2, x: 1.4,  z: 11.9 },
-          { pos: 3, x: 4.2,  z: 10.6 }
-        ],
-        rivals: [
-          { x: -2.5, z: 9.2, vx: 2.1, cor: "#FF2A85" },
-          { x: 2.5,  z: 10.2, vx: -1.9, cor: "#00F0FF" }
-        ],
-        sweeperAng: 0, stunT: 0, sparks: [], answeredLock: false, energyBonus: 0,
+        selIdx: 0, aimX: -4.2, pulseT: 0, beamT: 0, chosenIdx: -1,
+        sparks: [], answeredLock: false, energyBonus: 0,
         flashMsg: "", flashT: 0, visor: visor, hat: hat, trail: trail
       };
     }
 
-    // voxel_forge (Minecraft 3D com personagem andando pela ilha!)
+    // crystal_dome (Domo de Cristais 3D — Ep. 5)
     return {
-      px: -3.6, pz: -1.1, walkPhase: 0,
-      selIdx: 0, camAng: 0.32,
-      mineAnim: 0, sparks: [],
-      answeredLock: false, energyBonus: 0, flashMsg: "", flashT: 0,
-      visor: visor, hat: hat, trail: trail
+      selIdx: 0, camPhase: 0, beamT: 0, chosenIdx: -1,
+      sparks: [], answeredLock: false, energyBonus: 0,
+      flashMsg: "", flashT: 0, visor: visor, hat: hat, trail: trail
     };
   }
 
   function triggerOption(posIdx, extraEnergy) {
-    if (!state || state.answeredLock || !currentQuestion) return;
+    if (!state || state.answeredLock || readLocked || !currentQuestion) return;
     state.answeredLock = true;
     const origIdx = currentOrder[posIdx];
     const ok = origIdx === Number(currentQuestion.correta);
@@ -402,35 +389,35 @@ const Overpass3D = (function () {
   }
 
   /* ------------------------------------------------------------------
-     1 & 6. STAR FOX 3D — Anéis de Saturno (Meteoros Destrutíveis + Mira Lock-On)
+     1 & 6. STAR FOX 3D — Anéis de Saturno (Portais Estáveis + Mira Assistida)
      ------------------------------------------------------------------ */
   function stepStarFox(dt, w, h) {
     const s = state;
-    const spd = 8.2;
-    if (keys.ArrowLeft || keys.KeyA) { s.shipX -= spd * dt; s.roll = Math.max(-0.58, s.roll - 3.8 * dt); }
-    else if (keys.ArrowRight || keys.KeyD) { s.shipX += spd * dt; s.roll = Math.min(0.58, s.roll + 3.8 * dt); }
-    else { s.roll *= Math.pow(0.06, dt); }
+    const gateXs = [-4.2, -1.4, 1.4, 4.2];
+    const spd = 8.4;
 
-    if (keys.ArrowUp || keys.KeyW) s.shipY += spd * 0.72 * dt;
-    if (keys.ArrowDown || keys.KeyS) s.shipY -= spd * 0.72 * dt;
-    s.shipX = Math.max(-5.8, Math.min(5.8, s.shipX));
-    s.shipY = Math.max(-2.5, Math.min(2.3, s.shipY));
+    if (!s.answeredLock) {
+      if (hoverIdx >= 0 && hoverIdx <= 3 && !readLocked) s.targetLane = hoverIdx;
+      const targetX = gateXs[s.targetLane || 0];
+      const dx = targetX - s.shipX;
+      s.shipX += dx * Math.min(1, dt * 11);
+      s.roll = Math.max(-0.55, Math.min(0.55, -dx * 0.25));
 
-    if ((keys.ShiftLeft || keys.ShiftRight) && s.barrelT <= 0) {
+      if (keys.ArrowUp || keys.KeyW) s.shipY += spd * 0.65 * dt;
+      if (keys.ArrowDown || keys.KeyS) s.shipY -= spd * 0.65 * dt;
+      s.shipX = Math.max(-5.5, Math.min(5.5, s.shipX));
+      s.shipY = Math.max(-2.2, Math.min(2.0, s.shipY));
+    }
+
+    if ((keys.ShiftLeft || keys.ShiftRight) && s.barrelT <= 0 && !readLocked) {
       s.barrelT = 0.52;
       AlunoSFX.play("crate");
     }
     if (s.barrelT > 0) s.barrelT = Math.max(0, s.barrelT - dt);
 
     s.shotCd = Math.max(0, s.shotCd - dt);
-    if (keys.Space && s.shotCd <= 0 && !s.answeredLock) {
-      s.shotCd = 0.19;
-      s.lasers.push({ x: s.shipX - 0.58, y: s.shipY - 0.05, z: 3.5 });
-      s.lasers.push({ x: s.shipX + 0.58, y: s.shipY - 0.05, z: 3.5 });
-      AlunoSFX.play("laser");
-    }
 
-    // Céu profundo com nebulosa + Saturno 3D ocluído (metade traseira do anel -> planeta -> metade frontal!)
+    // Céu profundo com nebulosa + Saturno 3D ocluído
     const grad = ctx.createLinearGradient(0, 0, 0, h);
     grad.addColorStop(0, s.finale ? "#150622" : "#040814");
     grad.addColorStop(0.55, s.finale ? "#200C33" : "#0A142D");
@@ -438,22 +425,19 @@ const Overpass3D = (function () {
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
 
-    const sx = w * 0.5, sy = h * 0.28, pRad = s.finale ? 56 : 44;
+    const sx = w * 0.5, sy = h * 0.27, pRad = s.finale ? 56 : 44;
     ctx.save();
     ctx.translate(sx, sy);
     ctx.rotate(-0.21);
-    // Metade traseira dos anéis
     ctx.strokeStyle = s.finale ? "rgba(255,184,0,0.55)" : "rgba(0,240,255,0.42)";
     ctx.lineWidth = 9;
     ctx.beginPath(); ctx.ellipse(0, 0, pRad * 2.55, pRad * 0.52, 0, Math.PI, Math.PI * 2); ctx.stroke();
-    // Globo esférico 3D de Saturno
     const pg = ctx.createRadialGradient(-pRad * 0.35, -pRad * 0.35, 6, 0, 0, pRad);
     pg.addColorStop(0, "#FFE082");
     pg.addColorStop(0.55, s.finale ? "#D97706" : "#C28538");
     pg.addColorStop(1, "#1E1638");
     ctx.fillStyle = pg;
     ctx.beginPath(); ctx.arc(0, 0, pRad, 0, Math.PI * 2); ctx.fill();
-    // Metade frontal dos anéis passando NA FRENTE do planeta!
     ctx.strokeStyle = s.finale ? "rgba(255,184,0,0.9)" : "rgba(0,240,255,0.78)";
     ctx.lineWidth = 9;
     ctx.beginPath(); ctx.ellipse(0, 0, pRad * 2.55, pRad * 0.52, 0, 0, Math.PI); ctx.stroke();
@@ -462,44 +446,30 @@ const Overpass3D = (function () {
     ctx.beginPath(); ctx.ellipse(0, 0, pRad * 2.88, pRad * 0.60, 0, 0, Math.PI); ctx.stroke();
     ctx.restore();
 
-    // Estrelas com linhas de velocidade warp
+    // Estrelas em warp suave
     ctx.strokeStyle = "#E2E8F0";
     for (let i = 0; i < s.stars.length; i++) {
       const st = s.stars[i];
       const prevZ = st.z;
-      st.z -= 28 * dt;
+      st.z -= 20 * dt;
       if (st.z < 1.1) { st.z = 48; st.x = (Math.random() - 0.5) * 48; st.y = (Math.random() - 0.5) * 28; continue; }
       const p1 = project(st.x, st.y, st.z, w, h, 430, 0.45);
       const p2 = project(st.x, st.y, prevZ + 0.8, w, h, 430, 0.45);
       if (p1 && p2) {
-        ctx.globalAlpha = Math.min(0.9, 1.15 - st.z / 48);
-        ctx.lineWidth = Math.max(1, 3.2 - st.z * 0.06);
+        ctx.globalAlpha = Math.min(0.85, 1.1 - st.z / 48);
+        ctx.lineWidth = Math.max(1, 3.0 - st.z * 0.06);
         ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
       }
     }
     ctx.globalAlpha = 1;
 
-    // Meteoros 3D octogonais (destrutíveis por laser -> +5 Energia!)
+    // Meteoros decorativos de fundo (sem punir/empurrar a nave!)
     for (let m = 0; m < s.meteors.length; m++) {
       const mt = s.meteors[m];
-      mt.z -= 11.5 * dt;
-      mt.rot += 1.8 * dt;
+      mt.z -= 8.0 * dt;
+      mt.rot += 1.4 * dt;
       if (mt.z < 1.6) {
-        mt.z = 43; mt.x = (Math.random() - 0.5) * 13; mt.y = (Math.random() - 0.5) * 5.2;
-      }
-      if (Math.abs(mt.z - 3.3) < 0.75 && Math.hypot(mt.x - s.shipX, mt.y - s.shipY) < 0.95) {
-        if (s.barrelT > 0) {
-          spawn3DSparks(s, mt.x, mt.y, mt.z, "#00F0FF", 14);
-          s.energyBonus += 5;
-          s.flashMsg = "BARREL ROLL DEFLECT! (+5 ENERGIA)";
-          s.flashT = 0.9;
-        } else {
-          s.shipX += (s.shipX >= mt.x ? 0.9 : -0.9);
-          s.flashMsg = "IMPACTO DE METEORO — USE SHIFT PARA BARREL ROLL!";
-          s.flashT = 1.0;
-          AlunoSFX.play("thud");
-        }
-        mt.z = 44;
+        mt.z = 44; mt.x = (Math.random() - 0.5) * 14; mt.y = (Math.random() - 0.5) * 5.2;
       }
       const pm = project(mt.x, mt.y, mt.z, w, h, 430, 0.45);
       if (pm) {
@@ -509,7 +479,7 @@ const Overpass3D = (function () {
         ctx.rotate(mt.rot);
         ctx.fillStyle = "#334155";
         ctx.strokeStyle = "#F59E0B";
-        ctx.lineWidth = 1.6;
+        ctx.lineWidth = 1.5;
         ctx.beginPath();
         for (let v = 0; v < 7; v++) {
           const a = (v / 7) * Math.PI * 2;
@@ -522,38 +492,21 @@ const Overpass3D = (function () {
       }
     }
 
-    // 4 Portões 3D (A, B, C, D) — se o jogador passar longe das bordas sem escolher, recicla a aproximação!
-    const gateXs = [-4.2, -1.4, 1.4, 4.2];
-    let lockedGate = -1;
-    for (let g = 0; g < 4; g++) {
-      if (Math.abs(s.shipX - gateXs[g]) < 1.18 && Math.abs(s.shipY - 0.0) < 1.65) lockedGate = g;
-    }
+    // Mira travada sempre no portal A–D selecionado (nunca força colisão antes do disparo!)
+    const lockedGate = Math.max(0, Math.min(3, s.targetLane || 0));
 
-    if (!s.answeredLock) {
-      s.gatesZ -= (s.finale ? 4.3 : 3.7) * dt;
-      if (s.gatesZ < 3.4) {
-        if (lockedGate >= 0) {
-          triggerOption(lockedGate, s.energyBonus + 8);
-        } else {
-          s.gatesZ = 34;
-          s.flashMsg = "ALINHE A NAVE OU ATIRE (ESPAÇO) NUM PORTÃO A–D!";
-          s.flashT = 1.1;
-        }
-      }
-    }
-
-    // Renderiza Portões 3D com profundidade dupla (túnel 3D)
+    // Renderiza Portões 3D estáveis no horizonte esperando confirmação voluntária
     for (let g = 0; g < 4; g++) {
       const gx = gateXs[g];
-      const gz = Math.max(3.6, s.gatesZ);
+      const gz = s.gatesZ;
       const col = OPT_COLORS[g];
-      const isAimed = g === lockedGate;
+      const isAimed = g === lockedGate && !readLocked;
       const hw = 1.12, hh = 1.52;
       drawQuad3D([[gx - hw, -hh, gz + 1.8], [gx + hw, -hh, gz + 1.8], [gx + hw, hh, gz + 1.8], [gx - hw, hh, gz + 1.8]], null, col + "55", w, h, 430, 0.45, 1.2);
-      drawQuad3D([[gx - hw, -hh, gz], [gx + hw, -hh, gz], [gx + hw, hh, gz], [gx - hw, hh, gz]], isAimed ? col + "44" : col + "20", isAimed ? "#FFFFFF" : col, w, h, 430, 0.45, isAimed ? 3.2 : 2.2);
+      drawQuad3D([[gx - hw, -hh, gz], [gx + hw, -hh, gz], [gx + hw, hh, gz], [gx - hw, hh, gz]], isAimed ? col + "48" : col + "1C", isAimed ? "#FFFFFF" : col, w, h, 430, 0.45, isAimed ? 3.2 : 2.0);
       const center = project(gx, 0.05, gz, w, h, 430, 0.45);
       if (center) {
-        const fs = Math.max(15, Math.min(36, center.s * 1.05));
+        const fs = Math.max(15, Math.min(34, center.s * 1.0));
         ctx.font = "900 " + Math.round(fs) + "px system-ui, sans-serif";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
@@ -562,44 +515,16 @@ const Overpass3D = (function () {
       }
     }
 
-    // Lasers 3D colidindo tanto com Meteoros (+5 Energia!) quanto com os Portões!
+    // Lasers 3D de payoff visual
     for (let l = s.lasers.length - 1; l >= 0; l--) {
       const lz = s.lasers[l];
-      lz.z += 46 * dt;
-      let hitMeteor = false;
-      for (let m = 0; m < s.meteors.length; m++) {
-        const mt = s.meteors[m];
-        if (Math.abs(lz.z - mt.z) < 1.5 && Math.hypot(lz.x - mt.x, lz.y - mt.y) < 0.95) {
-          spawn3DSparks(s, mt.x, mt.y, mt.z, "#FFB800", 14);
-          mt.z = 45;
-          s.energyBonus += 5;
-          s.flashMsg = "METEORO DESTRUÍDO! (+5 ENERGIA)";
-          s.flashT = 0.8;
-          hitMeteor = true;
-          break;
-        }
-      }
-      if (hitMeteor) { s.lasers.splice(l, 1); continue; }
-
-      if (lz.z >= s.gatesZ - 0.9 && !s.answeredLock) {
-        let hitGate = false;
-        for (let g = 0; g < 4; g++) {
-          if (Math.abs(lz.x - gateXs[g]) < 1.18 && Math.abs(lz.y) < 1.65) {
-            spawn3DSparks(s, gateXs[g], lz.y, s.gatesZ, OPT_COLORS[g], 22);
-            s.lasers.splice(l, 1);
-            triggerOption(g, s.energyBonus + 10);
-            hitGate = true;
-            break;
-          }
-        }
-        if (hitGate) continue;
-      }
-      if (lz.z > 48) { s.lasers.splice(l, 1); continue; }
+      lz.z += 52 * dt;
+      if (lz.z > s.gatesZ + 3) { s.lasers.splice(l, 1); continue; }
       const p1 = project(lz.x, lz.y, lz.z, w, h, 430, 0.45);
       const p2 = project(lz.x, lz.y, lz.z + 2.6, w, h, 430, 0.45);
       if (p1 && p2) {
-        ctx.strokeStyle = s.visor;
-        ctx.lineWidth = 3.6;
+        ctx.strokeStyle = lz.col || s.visor;
+        ctx.lineWidth = 4.2;
         ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
       }
     }
@@ -607,53 +532,46 @@ const Overpass3D = (function () {
     stepSparks(s, dt, w, h, 430, 0.45);
 
     // Retícula HUD Lock-On
-    const aim = project(s.shipX, s.shipY, Math.max(6, s.gatesZ), w, h, 430, 0.45);
-    if (aim) {
-      ctx.strokeStyle = lockedGate >= 0 ? "#39FF88" : s.visor;
-      ctx.lineWidth = lockedGate >= 0 ? 2.4 : 1.5;
+    const aim = project(gateXs[lockedGate], 0.05, s.gatesZ, w, h, 430, 0.45);
+    if (aim && !readLocked) {
+      ctx.strokeStyle = "#39FF88";
+      ctx.lineWidth = 2.4;
       ctx.beginPath();
-      ctx.arc(aim.x, aim.y, lockedGate >= 0 ? 16 : 12, 0, Math.PI * 2);
-      ctx.moveTo(aim.x - 20, aim.y); ctx.lineTo(aim.x + 20, aim.y);
-      ctx.moveTo(aim.x, aim.y - 20); ctx.lineTo(aim.x, aim.y + 20);
+      ctx.arc(aim.x, aim.y, 18, 0, Math.PI * 2);
+      ctx.moveTo(aim.x - 23, aim.y); ctx.lineTo(aim.x + 23, aim.y);
+      ctx.moveTo(aim.x, aim.y - 23); ctx.lineTo(aim.x, aim.y + 23);
       ctx.stroke();
-      if (lockedGate >= 0) {
-        ctx.font = "800 11px system-ui, sans-serif";
-        ctx.textAlign = "center";
-        ctx.fillStyle = "#39FF88";
-        ctx.fillText("MIRA TRAVADA [" + LETTERS[lockedGate] + "]", aim.x, aim.y - 22);
-      }
+      ctx.font = "800 11px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#39FF88";
+      ctx.fillText("MIRA [" + LETTERS[lockedGate] + "] · ESPAÇO OU CLIQUE", aim.x, aim.y - 26);
     }
 
-    // Nave Starfighter 3D sombreada em múltiplas facetas (Arwing Cyber)
+    // Nave Starfighter 3D
     const sp = project(s.shipX, s.shipY, 3.2, w, h, 430, 0.45);
     if (sp) {
       ctx.save();
       ctx.translate(sp.x, sp.y);
       const rot = s.barrelT > 0 ? (s.barrelT / 0.52) * Math.PI * 2 : s.roll;
       ctx.rotate(rot);
-      // Escudo cilíndrico durante Barrel Roll
       if (s.barrelT > 0) {
         ctx.strokeStyle = "rgba(0,240,255,0.75)";
         ctx.lineWidth = 3;
         ctx.beginPath(); ctx.arc(0, 0, 56, 0, Math.PI * 2); ctx.stroke();
       }
-      // Asa esquerda e direita com sombreamento diferencial
       ctx.fillStyle = "#1E293B";
       ctx.strokeStyle = s.visor;
       ctx.lineWidth = 2.2;
       ctx.beginPath(); ctx.moveTo(0, -34); ctx.lineTo(-58, 18); ctx.lineTo(-16, 11); ctx.closePath(); ctx.fill(); ctx.stroke();
       ctx.fillStyle = "#334155";
       ctx.beginPath(); ctx.moveTo(0, -34); ctx.lineTo(58, 18); ctx.lineTo(16, 11); ctx.closePath(); ctx.fill(); ctx.stroke();
-      // Winglets azuis estilo Star Fox
       ctx.fillStyle = s.visor;
       ctx.beginPath(); ctx.moveTo(-42, 6); ctx.lineTo(-52, -10); ctx.lineTo(-34, 12); ctx.closePath(); ctx.fill();
       ctx.beginPath(); ctx.moveTo(42, 6); ctx.lineTo(52, -10); ctx.lineTo(34, 12); ctx.closePath(); ctx.fill();
-      // Fuselagem central e canopy translúcido
       ctx.fillStyle = "#E2E8F0";
       ctx.beginPath(); ctx.moveTo(0, -38); ctx.lineTo(13, 14); ctx.lineTo(0, 22); ctx.lineTo(-13, 14); ctx.closePath(); ctx.fill();
       ctx.fillStyle = s.visor;
       ctx.beginPath(); ctx.moveTo(0, -20); ctx.lineTo(7, 4); ctx.lineTo(0, 11); ctx.lineTo(-7, 4); ctx.closePath(); ctx.fill();
-      // Chama dupla de pós-combustão
       const flameCol = s.trail === "voxel" ? "#39FF88" : (s.trail === "bolt" ? "#FFB800" : "#FF2A85");
       const fl = 8 + Math.sin(performance.now() * 0.04) * 3;
       ctx.fillStyle = flameCol;
@@ -665,24 +583,17 @@ const Overpass3D = (function () {
   }
 
   /* ------------------------------------------------------------------
-     2. OVERPASS RUNNER 3D — Subway Surfers + Crash Bandicoot (TNT + Laser Alto + Giro!)
+     2. PISTA TURBO 3D — 4 Faixas (Sem TNT/Laser punitivo, Orbs ⚡ + Portais Fixos)
      ------------------------------------------------------------------ */
   function stepRunner(dt, w, h) {
     const s = state;
     const laneXs = [-3.6, -1.2, 1.2, 3.6];
-    s.laneX += (laneXs[s.lane] - s.laneX) * Math.min(1, dt * 15);
-    s.runPhase += dt * 15;
-    s.trackOffset = (s.trackOffset + s.speed * dt) % 4;
+    if (hoverIdx >= 0 && hoverIdx <= 3 && !readLocked && !s.answeredLock) s.lane = hoverIdx;
+    s.laneX += (laneXs[s.lane] - s.laneX) * Math.min(1, dt * 14);
+    s.runPhase += dt * (s.turboAnim > 0 ? 24 : 13);
+    s.trackOffset = (s.trackOffset + s.speed * (s.turboAnim > 0 ? 1.8 : 1.0) * dt) % 4;
+    if (s.turboAnim > 0) s.turboAnim = Math.max(0, s.turboAnim - dt);
 
-    if (s.y > 0 || s.vy !== 0) {
-      s.y += s.vy * dt;
-      s.vy -= 28 * dt;
-      if (s.y <= 0) { s.y = 0; s.vy = 0; }
-    }
-    if (s.slideT > 0) s.slideT = Math.max(0, s.slideT - dt);
-    if (s.spinT > 0) s.spinT = Math.max(0, s.spinT - dt);
-
-    // Horizonte Synthwave / Cyberpunk
     const bg = ctx.createLinearGradient(0, 0, 0, h);
     bg.addColorStop(0, "#08091A");
     bg.addColorStop(0.45, "#1E1038");
@@ -690,17 +601,16 @@ const Overpass3D = (function () {
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, w, h);
 
-    // Sol listrado cyber no horizonte
     ctx.save();
     ctx.fillStyle = "rgba(255,42,133,0.28)";
     ctx.beginPath(); ctx.arc(w * 0.5, h * 0.36, 48, Math.PI, 0); ctx.fill();
     ctx.restore();
 
-    // Pista 3D de 4 faixas + travessas de velocidade
     drawQuad3D([[-5.2, -2.0, 2.0], [5.2, -2.0, 2.0], [5.2, -2.0, 44], [-5.2, -2.0, 44]], "#0F172A", "#00F0FF", w, h, 430, 0.42, 2.2);
     for (let l = 0; l < 4; l++) {
       const lx1 = -4.8 + l * 2.4, lx2 = lx1 + 2.4;
-      drawQuad3D([[lx1, -1.98, 2.0], [lx2, -1.98, 2.0], [lx2, -1.98, 44], [lx1, -1.98, 44]], OPT_COLORS[l] + "14", OPT_COLORS[l] + "55", w, h, 430, 0.42, 1.1);
+      const activeL = l === s.lane && !readLocked;
+      drawQuad3D([[lx1, -1.98, 2.0], [lx2, -1.98, 2.0], [lx2, -1.98, 44], [lx1, -1.98, 44]], OPT_COLORS[l] + (activeL ? "2E" : "12"), OPT_COLORS[l] + "66", w, h, 430, 0.42, 1.2);
     }
     ctx.strokeStyle = "rgba(0,240,255,0.22)";
     ctx.lineWidth = 1.5;
@@ -711,67 +621,41 @@ const Overpass3D = (function () {
       if (pL && pR) { ctx.beginPath(); ctx.moveTo(pL.x, pL.y); ctx.lineTo(pR.x, pR.y); ctx.stroke(); }
     }
 
-    // Obstáculos 3D: TNT (Pular), Caixa ⚡ (Quebrar/Girar) e Feixe Laser Alto (Deslizar ↓!)
-    s.obstacles.sort(function (a, b) { return b.z - a.z; });
-    for (let i = 0; i < s.obstacles.length; i++) {
-      const c = s.obstacles[i];
-      c.z -= s.speed * dt;
-      if (c.z < 1.8) {
-        c.z = 36 + Math.random() * 6;
-        c.lane = Math.floor(Math.random() * 4);
-        const r = Math.random();
-        c.kind = r < 0.34 ? "tnt" : (r < 0.68 ? "energy" : "laser_high");
-        c.hit = false;
+    // Orbs ⚡ de energia bônus opcionais (sem nenhum obstáculo negativo!)
+    for (let i = 0; i < s.orbs.length; i++) {
+      const ob = s.orbs[i];
+      ob.z -= s.speed * 0.65 * dt;
+      if (ob.z < 1.8) {
+        ob.z = 30 + Math.random() * 6;
+        ob.lane = Math.floor(Math.random() * 4);
+        ob.collected = false;
       }
-      const cx = laneXs[c.lane];
-      if (!c.hit && Math.abs(c.z - 3.6) < 0.85 && c.lane === s.lane) {
-        if (c.kind === "energy") {
-          c.hit = true;
-          const bonus = s.spinT > 0 ? 15 : 10;
-          s.energyBonus += bonus;
-          spawn3DSparks(s, cx, -1.2, 3.8, "#FFB800", 16);
-          s.flashMsg = "+" + bonus + " ENERGIA (CAIXA CRASH QUEBRADA!)";
-          s.flashT = 0.9;
-          AlunoSFX.play("crate");
-        } else if (c.kind === "tnt" && s.y < 0.85) {
-          c.hit = true;
-          spawn3DSparks(s, cx, -1.2, 3.8, "#FF3B5C", 18);
-          s.flashMsg = "BOOM! PULE AS CAIXAS TNT COM ↑ OU ESPAÇO!";
-          s.flashT = 1.0;
-          AlunoSFX.play("thud");
-        } else if (c.kind === "laser_high" && s.slideT <= 0) {
-          c.hit = true;
-          s.flashMsg = "FEIXE LASER ALTO! DESLIZE COM ↓ OU S!";
-          s.flashT = 1.0;
-          AlunoSFX.play("thud");
-        }
+      const ox = laneXs[ob.lane];
+      if (!ob.collected && !readLocked && Math.abs(ob.z - 3.6) < 0.8 && ob.lane === s.lane) {
+        ob.collected = true;
+        s.energyBonus = Math.min(20, s.energyBonus + 5);
+        spawn3DSparks(s, ox, -1.2, 3.8, "#FFB800", 10);
+        AlunoSFX.play("crate");
       }
-      if (!c.hit) {
-        if (c.kind === "tnt") {
-          drawCube3D(cx, -1.35, c.z, 1.2, 1.2, 1.2, "#FF5252", "#D32F2F", "#8E1B1B", w, h, 430, 0.42, "TNT");
-        } else if (c.kind === "energy") {
-          drawCube3D(cx, -1.35, c.z, 1.2, 1.2, 1.2, "#FFE082", "#FFB800", "#B27A00", w, h, 430, 0.42, "⚡");
-        } else {
-          // Barreira Laser Alta (passa deslizando por baixo!)
-          drawQuad3D([[cx - 1.05, -0.55, c.z], [cx + 1.05, -0.55, c.z], [cx + 1.05, 0.45, c.z], [cx - 1.05, 0.45, c.z]], "rgba(255,42,133,0.42)", "#FF2A85", w, h, 430, 0.42, 2.5);
+      if (!ob.collected) {
+        const po = project(ox, -1.25 + Math.sin(performance.now() * 0.006 + i) * 0.14, ob.z, w, h, 430, 0.42);
+        if (po) {
+          const r = Math.max(5, po.s * 0.35);
+          ctx.fillStyle = "#FFB800";
+          ctx.strokeStyle = "#FFFFFF";
+          ctx.lineWidth = 1.5;
+          ctx.beginPath(); ctx.arc(po.x, po.y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
         }
       }
     }
 
-    // Muralha de Portais 3D (A, B, C, D)
-    if (!s.answeredLock) {
-      s.portalZ -= (s.speed * 0.14) * dt;
-      if (s.portalZ < 3.6) {
-        spawn3DSparks(s, laneXs[s.lane], -0.8, 4.0, OPT_COLORS[s.lane], 20);
-        triggerOption(s.lane, s.energyBonus);
-      }
-    }
-    const pz = Math.max(3.8, s.portalZ);
+    // Portais 3D fixos no horizonte aguardando Espaço ou Clique
+    const pz = s.turboAnim > 0 ? Math.max(4.0, s.portalZ - (0.65 - s.turboAnim) * 18) : s.portalZ;
     for (let g = 0; g < 4; g++) {
       const gx = laneXs[g];
       const col = OPT_COLORS[g];
-      const activeLane = g === s.lane;
-      drawQuad3D([[gx - 1.06, -2.0, pz], [gx + 1.06, -2.0, pz], [gx + 1.06, 1.45, pz], [gx - 1.06, 1.45, pz]], activeLane ? col + "42" : col + "22", activeLane ? "#FFFFFF" : col, w, h, 430, 0.42, activeLane ? 3.0 : 2.0);
+      const activeLane = g === s.lane && !readLocked;
+      drawQuad3D([[gx - 1.06, -2.0, pz], [gx + 1.06, -2.0, pz], [gx + 1.06, 1.45, pz], [gx - 1.06, 1.45, pz]], activeLane ? col + "48" : col + "20", activeLane ? "#FFFFFF" : col, w, h, 430, 0.42, activeLane ? 3.2 : 2.0);
       const cp = project(gx, -0.25, pz, w, h, 430, 0.42);
       if (cp) {
         const fs = Math.max(15, Math.min(32, cp.s * 1.0));
@@ -785,56 +669,56 @@ const Overpass3D = (function () {
 
     stepSparks(s, dt, w, h, 430, 0.42);
 
-    const bob = s.y === 0 ? Math.abs(Math.sin(s.runPhase)) * 0.16 : 0;
-    drawCustomCharacter(s.laneX, -1.6 + s.y + bob, 3.6, {
-      hScale: s.slideT > 0 ? 0.52 : 1.0,
-      visor: s.visor, hat: s.hat,
-      walkPhase: s.y === 0 ? s.runPhase : 0,
-      spinT: s.spinT
+    const bob = Math.abs(Math.sin(s.runPhase)) * 0.14;
+    drawCustomCharacter(s.laneX, -1.6 + bob, 3.6, {
+      hScale: 1.0, visor: s.visor, hat: s.hat, walkPhase: s.runPhase, spinT: s.turboAnim > 0 ? s.turboAnim : 0
     }, w, h, 430, 0.42);
+
+    if (!readLocked) {
+      const hudTxt = "FAIXA [" + LETTERS[s.lane] + "] SELECIONADA · ← → TROCA · ESPAÇO OU CLIQUE TURBO!";
+      ctx.font = "800 12px system-ui, sans-serif";
+      const bw = Math.max(380, Math.ceil(ctx.measureText(hudTxt).width) + 28);
+      ctx.fillStyle = "rgba(9,11,20,0.88)";
+      ctx.fillRect(w * 0.5 - bw * 0.5, 10, bw, 30);
+      ctx.strokeStyle = OPT_COLORS[s.lane];
+      ctx.lineWidth = 2;
+      ctx.strokeRect(w * 0.5 - bw * 0.5, 10, bw, 30);
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#FFFFFF";
+      ctx.fillText(hudTxt, w * 0.5, 29);
+    }
   }
 
   /* ------------------------------------------------------------------
-     3. FALL GUYS 3D — Ponte do Abismo (Tremor + Travar Rápido com Shift!)
+     3. FALL GUYS 3D — Ponte do Abismo (Estável até Espaço/Clique confirmar!)
      ------------------------------------------------------------------ */
   function stepFallGuysPlatforms(dt, w, h) {
     const s = state;
-    const spd = 6.5;
-    let moving = false;
-    if (!s.collapsed) {
-      if (keys.ArrowLeft || keys.KeyA) { s.px -= spd * dt; moving = true; }
-      if (keys.ArrowRight || keys.KeyD) { s.px += spd * dt; moving = true; }
-      if (keys.ArrowUp || keys.KeyW) { s.pz += spd * dt; moving = true; }
-      if (keys.ArrowDown || keys.KeyS) { s.pz -= spd * dt; moving = true; }
-      s.px = Math.max(-5.6, Math.min(5.6, s.px));
-      s.pz = Math.max(4.6, Math.min(14.0, s.pz));
-      if (keys.Space && s.py === 0) { s.vy = 10.8; AlunoSFX.play("laser"); }
-    }
-    if (moving) s.walkPhase += dt * 14;
-    if (s.py > 0 || s.vy !== 0) {
-      s.py += s.vy * dt;
-      s.vy -= 26 * dt;
-      if (s.py <= 0) { s.py = 0; s.vy = 0; }
-    }
-
     const platCenters = [-4.2, -1.4, 1.4, 4.2];
-    let curPlat = 0, minD = 99;
-    for (let i = 0; i < 4; i++) {
-      const d = Math.abs(s.px - platCenters[i]);
-      if (d < minD) { minD = d; curPlat = i; }
-    }
+    const spd = 7.2;
+    let moving = false;
 
     if (!s.collapsed && !s.answeredLock) {
-      s.roundTimer = Math.max(0, s.roundTimer - dt);
-      if (s.roundTimer <= 0) {
-        s.collapsed = true;
-        triggerOption(curPlat, 8);
+      if (hoverIdx >= 0 && hoverIdx <= 3 && !readLocked) s.targetPlat = hoverIdx;
+      const tx = platCenters[s.targetPlat || 0];
+      const dx = tx - s.px;
+      if (Math.abs(dx) > 0.06) {
+        s.px += dx * Math.min(1, dt * 11);
+        moving = true;
+      } else {
+        s.px = tx;
       }
+      if (keys.ArrowUp || keys.KeyW) { s.pz += spd * 0.7 * dt; moving = true; }
+      if (keys.ArrowDown || keys.KeyS) { s.pz -= spd * 0.7 * dt; moving = true; }
+      s.px = Math.max(-5.5, Math.min(5.5, s.px));
+      s.pz = Math.max(5.0, Math.min(13.5, s.pz));
     } else if (s.collapsed) {
       s.collapseDrop += 15 * dt;
     }
 
-    // Abismo Neon Slime (Fall Guys aesthetic)
+    if (moving) s.walkPhase += dt * 14;
+    const curPlat = Math.max(0, Math.min(3, s.targetPlat || 0));
+
     const bg = ctx.createLinearGradient(0, 0, 0, h);
     bg.addColorStop(0, "#14092E");
     bg.addColorStop(0.75, "#0B1026");
@@ -843,15 +727,13 @@ const Overpass3D = (function () {
     ctx.fillRect(0, 0, w, h);
 
     const correctPos = currentQuestion ? currentOrder.indexOf(Number(currentQuestion.correta)) : 0;
-    const warningShake = (!s.collapsed && s.roundTimer < 3.0) ? Math.sin(performance.now() * 0.06) * 0.08 : 0;
 
     for (let p = 0; p < 4; p++) {
-      const cx = platCenters[p] + (p !== correctPos ? warningShake : 0);
+      const cx = platCenters[p];
       const dropY = (s.collapsed && p !== correctPos) ? -s.collapseDrop : 0;
       const col = OPT_COLORS[p];
-      const isPlayerOn = p === curPlat;
-      // Espessura 3D da plataforma
-      drawCube3D(cx, -2.05 + dropY, 9.4, 2.45, 0.45, 9.2, isPlayerOn ? col + "66" : col + "33", col + "88", "#1E293B", w, h, 420, 0.36, "");
+      const isPlayerOn = p === curPlat && !readLocked;
+      drawCube3D(cx, -2.05 + dropY, 9.4, 2.45, 0.45, 9.2, isPlayerOn ? col + "6E" : col + "33", col + "88", "#1E293B", w, h, 420, 0.36, "");
       const cp = project(cx, -1.72 + dropY, 8.8, w, h, 420, 0.36);
       if (cp) {
         ctx.font = "900 30px system-ui, sans-serif";
@@ -861,7 +743,6 @@ const Overpass3D = (function () {
       }
     }
 
-    // Bots da turma correndo e escolhendo plataformas
     s.bots.forEach(function (b) {
       if (!s.collapsed) {
         if (Math.random() < 0.025) b.tx = platCenters[Math.floor(Math.random() * 4)] + (Math.random() - 0.5) * 0.8;
@@ -880,232 +761,289 @@ const Overpass3D = (function () {
       visor: s.visor, hat: s.hat, walkPhase: s.walkPhase
     }, w, h, 420, 0.36);
 
-    ctx.fillStyle = "rgba(9,11,20,0.86)";
-    ctx.fillRect(w * 0.5 - 175, 10, 350, 32);
-    ctx.strokeStyle = s.roundTimer < 3.5 ? "#FF3B5C" : "#FFB800";
-    ctx.lineWidth = 2;
-    ctx.strokeRect(w * 0.5 - 175, 10, 350, 32);
-    ctx.font = "800 13px system-ui, sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillStyle = s.roundTimer < 3.5 ? "#FF3B5C" : "#FFB800";
-    ctx.fillText(
-      s.collapsed ? "PLATAFORMAS DESABANDO!" : ("QUEDA EM " + s.roundTimer.toFixed(1) + "s · PLATAFORMA [" + LETTERS[curPlat] + "] · SHIFT TRAVA JÁ!"),
-      w * 0.5, 30
-    );
-  }
-
-  /* ------------------------------------------------------------------
-     4. FALL GUYS 3D — Corrida de Blocos (Colisão Real com Barra Giratória + Pulo Shift!)
-     ------------------------------------------------------------------ */
-  function stepFallGuysCarry(dt, w, h) {
-    const s = state;
-    s.sweeperAng += dt * 1.55;
-    if (s.stunT > 0) s.stunT = Math.max(0, s.stunT - dt);
-
-    if (s.py > 0 || s.vy !== 0) {
-      s.py += s.vy * dt;
-      s.vy -= 26 * dt;
-      if (s.py <= 0) { s.py = 0; s.vy = 0; }
-    }
-
-    const spd = s.carrying >= 0 ? 5.4 : 7.0;
-    let moving = false;
-    if (s.stunT <= 0 && !s.answeredLock) {
-      if (keys.ArrowLeft || keys.KeyA) { s.px -= spd * dt; moving = true; }
-      if (keys.ArrowRight || keys.KeyD) { s.px += spd * dt; moving = true; }
-      if (keys.ArrowUp || keys.KeyW) { s.pz += spd * dt; moving = true; }
-      if (keys.ArrowDown || keys.KeyS) { s.pz -= spd * dt; moving = true; }
-      s.px = Math.max(-5.5, Math.min(5.5, s.px));
-      s.pz = Math.max(4.2, Math.min(13.8, s.pz));
-      if ((keys.ShiftLeft || keys.ShiftRight) && s.py === 0) {
-        s.vy = 10.5;
-        AlunoSFX.play("laser");
-      }
-    }
-    if (moving) s.walkPhase += dt * 14;
-
-    // Colisão real com a barra giratória rosa (pule com Shift para não ser derrubado!)
-    const bx = Math.cos(s.sweeperAng) * 4.6;
-    const bz = Math.sin(s.sweeperAng) * 1.5;
-    // Distância do jogador (px, pz) ao segmento [(-bx, 8.4-bz), (bx, 8.4+bz)]
-    const segLen2 = (2 * bx) * (2 * bx) + (2 * bz) * (2 * bz);
-    if (segLen2 > 0.1 && s.py < 0.7 && s.stunT <= 0 && !s.answeredLock) {
-      const tProj = Math.max(0, Math.min(1, ((s.px + bx) * (2 * bx) + (s.pz - (8.4 - bz)) * (2 * bz)) / segLen2));
-      const nearX = -bx + tProj * (2 * bx);
-      const nearZ = (8.4 - bz) + tProj * (2 * bz);
-      if (Math.hypot(s.px - nearX, s.pz - nearZ) < 0.62) {
-        s.stunT = 0.75;
-        s.pz = Math.max(4.3, s.pz - 1.1);
-        s.flashMsg = "DERRUBADO PELA BARRA! USE SHIFT PARA PULAR POR CIMA!";
-        s.flashT = 1.0;
-        AlunoSFX.play("thud");
-      }
-    }
-
-    ctx.fillStyle = "#080D1C";
-    ctx.fillRect(0, 0, w, h);
-
-    // Tabuleiro 3D com grade cartesiana
-    drawQuad3D([[-6, -2, 3.8], [6, -2, 3.8], [6, -2, 14.5], [-6, -2, 14.5]], "#0E172E", "#00F0FF", w, h, 420, 0.34, 2);
-    ctx.strokeStyle = "rgba(0,240,255,0.16)";
-    ctx.lineWidth = 1;
-    for (let gx = -4; gx <= 4; gx += 2) {
-      const g1 = project(gx, -1.98, 4.0, w, h, 420, 0.34);
-      const g2 = project(gx, -1.98, 14.2, w, h, 420, 0.34);
-      if (g1 && g2) { ctx.beginPath(); ctx.moveTo(g1.x, g1.y); ctx.lineTo(g2.x, g2.y); ctx.stroke(); }
-    }
-
-    // Zona de Entrega do Clã
-    drawQuad3D([[-3.2, -1.95, 4.0], [3.2, -1.95, 4.0], [3.2, -1.95, 6.2], [-3.2, -1.95, 6.2]], "rgba(57,255,136,0.28)", "#39FF88", w, h, 420, 0.34, 2.6);
-    const dz = project(0, -1.88, 5.0, w, h, 420, 0.34);
-    if (dz) {
+    if (!readLocked) {
+      const hudTxt = s.collapsed ? "PLATAFORMAS ERRADAS DESABANDO!" : ("PLATAFORMA [" + LETTERS[curPlat] + "] SELECIONADA · ESPAÇO OU CLIQUE TRAVA!");
       ctx.font = "800 12.5px system-ui, sans-serif";
+      const bw = Math.max(360, Math.ceil(ctx.measureText(hudTxt).width) + 28);
+      ctx.fillStyle = "rgba(9,11,20,0.88)";
+      ctx.fillRect(w * 0.5 - bw * 0.5, 10, bw, 30);
+      ctx.strokeStyle = s.collapsed ? "#39FF88" : OPT_COLORS[curPlat];
+      ctx.lineWidth = 2;
+      ctx.strokeRect(w * 0.5 - bw * 0.5, 10, bw, 30);
       ctx.textAlign = "center";
-      ctx.fillStyle = "#39FF88";
-      ctx.fillText("ZONA DE ENTREGA DO CLÃ (ESPAÇO)", dz.x, dz.y);
+      ctx.fillStyle = "#FFFFFF";
+      ctx.fillText(hudTxt, w * 0.5, 29);
     }
-
-    // Poste central + Barra Giratória 3D
-    drawCube3D(0, -1.35, 8.4, 0.55, 1.2, 0.55, "#FFB800", "#D97706", "#92400E", w, h, 420, 0.34, "");
-    const pA = project(-bx, -1.15, 8.4 - bz, w, h, 420, 0.34);
-    const pB = project(bx, -1.15, 8.4 + bz, w, h, 420, 0.34);
-    if (pA && pB) {
-      ctx.strokeStyle = "#FF2A85";
-      ctx.lineWidth = 9;
-      ctx.lineCap = "round";
-      ctx.beginPath(); ctx.moveTo(pA.x, pA.y); ctx.lineTo(pB.x, pB.y); ctx.stroke();
-    }
-
-    // Rivais patrulhando
-    s.rivals.forEach(function (rv) {
-      rv.x += rv.vx * dt;
-      if (rv.x > 4.6 || rv.x < -4.6) rv.vx *= -1;
-      drawCustomCharacter(rv.x, -1.38, rv.z, { scale: 0.85, visor: rv.cor, hat: "hood", walkPhase: performance.now() * 0.01 }, w, h, 420, 0.34);
-    });
-
-    // Cubos 3D (A, B, C, D)
-    s.cubes.forEach(function (cb) {
-      const cx = s.carrying === cb.pos ? s.px : cb.x;
-      const cz = s.carrying === cb.pos ? s.pz : cb.z;
-      const cy = s.carrying === cb.pos ? (0.45 + s.py) : -1.35;
-      drawCube3D(cx, cy, cz, 1.25, 1.25, 1.25, OPT_COLORS[cb.pos], OPT_COLORS[cb.pos], "#1E293B", w, h, 420, 0.34, LETTERS[cb.pos]);
-    });
-
-    stepSparks(s, dt, w, h, 420, 0.34);
-
-    drawCustomCharacter(s.px, -1.38 + s.py, s.pz, {
-      visor: s.visor, hat: s.hat, walkPhase: s.walkPhase, stunned: s.stunT > 0
-    }, w, h, 420, 0.34);
-
-    ctx.fillStyle = "rgba(9,11,20,0.86)";
-    ctx.fillRect(14, 10, 410, 28);
-    ctx.font = "700 12px system-ui, sans-serif";
-    ctx.textAlign = "left";
-    ctx.fillStyle = "#00F0FF";
-    ctx.fillText(
-      s.carrying >= 0
-        ? "BLOCO [" + LETTERS[s.carrying] + "] NA MÃO — PULE A BARRA (SHIFT) E ENTREGUE NO VERDE (ESPAÇO)!"
-        : "CORRA ATÉ UM BLOCO (A–D) E APERTE ESPAÇO · SHIFT PULA A BARRA ROSA!",
-      22, 28
-    );
   }
 
   /* ------------------------------------------------------------------
-     5. VOXEL FORGE 3D — Minecraft (Personagem c/ Picareta andando na Ilha Voxel!)
+     4. RADAR ORBITAL 3D — Mira Satélite (Substitui Corrida de Blocos/Haste)
      ------------------------------------------------------------------ */
-  function stepVoxelForge(dt, w, h) {
+  function stepOrbitalRadar(dt, w, h) {
     const s = state;
-    if (keys.KeyQ) s.camAng -= 1.45 * dt;
-    if (keys.KeyE) s.camAng += 1.45 * dt;
-    if (s.mineAnim > 0) s.mineAnim = Math.max(0, s.mineAnim - dt * 3.8);
+    const satPos = [
+      { x: -4.2, y: 1.05, z: 11.4 },
+      { x: -1.4, y: 1.65, z: 12.4 },
+      { x:  1.4, y: 1.65, z: 12.4 },
+      { x:  4.2, y: 1.05, z: 11.4 }
+    ];
+    if (hoverIdx >= 0 && hoverIdx <= 3 && !readLocked && !s.answeredLock) s.selIdx = hoverIdx;
+    s.pulseT += dt * 2.2;
+    if (s.beamT > 0) s.beamT = Math.max(0, s.beamT - dt);
+    const targetSat = satPos[s.selIdx];
+    s.aimX += (targetSat.x - s.aimX) * Math.min(1, dt * 14);
 
-    // Movimento livre em 3D pela ilha com WASD/Setas!
-    const spd = 6.0;
-    let moving = false;
-    if (!s.answeredLock) {
-      if (keys.ArrowLeft || keys.KeyA) { s.px -= spd * dt; moving = true; }
-      if (keys.ArrowRight || keys.KeyD) { s.px += spd * dt; moving = true; }
-      if (keys.ArrowUp || keys.KeyW) { s.pz += spd * dt; moving = true; }
-      if (keys.ArrowDown || keys.KeyS) { s.pz -= spd * dt; moving = true; }
-      s.px = Math.max(-4.8, Math.min(4.8, s.px));
-      s.pz = Math.max(-2.2, Math.min(2.2, s.pz));
-    }
-    if (moving) s.walkPhase += dt * 14;
-
-    // Seleciona automaticamente o pilar mais próximo do construtor!
-    const pillarXs = [-3.6, -1.2, 1.2, 3.6];
-    let nearest = 0, bestD = 99;
-    for (let i = 0; i < 4; i++) {
-      const d = Math.hypot(s.px - pillarXs[i], s.pz - 0.3);
-      if (d < bestD) { bestD = d; nearest = i; }
-    }
-    s.selIdx = nearest;
-
+    // Céu espacial + grade cartesiana holográfica em perspectiva 3D
     const bg = ctx.createLinearGradient(0, 0, 0, h);
-    bg.addColorStop(0, "#0D1B2E");
-    bg.addColorStop(1, "#080E1A");
+    bg.addColorStop(0, "#050B18");
+    bg.addColorStop(1, "#0C1830");
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, w, h);
 
-    const cosA = Math.cos(s.camAng), sinA = Math.sin(s.camAng);
-    function rot(x, z) { return [x * cosA - z * sinA, x * sinA + z * cosA + 11.8]; }
+    drawQuad3D([[-6.2, -2.0, 3.8], [6.2, -2.0, 3.8], [6.2, -2.0, 15.5], [-6.2, -2.0, 15.5]], "#0A1429", "#00F0FF", w, h, 420, 0.42, 1.8);
+    ctx.strokeStyle = "rgba(0,240,255,0.22)";
+    ctx.lineWidth = 1;
+    for (let gx = -4; gx <= 4; gx += 2) {
+      const g1 = project(gx, -1.98, 4.0, w, h, 420, 0.42);
+      const g2 = project(gx, -1.98, 15.2, w, h, 420, 0.42);
+      if (g1 && g2) { ctx.beginPath(); ctx.moveTo(g1.x, g1.y); ctx.lineTo(g2.x, g2.y); ctx.stroke(); }
+    }
+    for (let gz = 5; gz <= 14; gz += 2.25) {
+      const r1 = project(-6.0, -1.98, gz, w, h, 420, 0.42);
+      const r2 = project(6.0, -1.98, gz, w, h, 420, 0.42);
+      if (r1 && r2) { ctx.beginPath(); ctx.moveTo(r1.x, r1.y); ctx.lineTo(r2.x, r2.y); ctx.stroke(); }
+    }
 
-    // Ilha composta de blocos Voxel 3D reais (camada de terra/grama cyber)
-    const floorPts = [[-5.6, -2.8], [5.6, -2.8], [5.6, 2.8], [-5.6, 2.8]].map(function (pt) {
-      const r = rot(pt[0], pt[1]);
-      return [r[0], -2.0, r[1]];
-    });
-    drawQuad3D(floorPts, "#143328", "#39FF88", w, h, 430, 0.44, 2.2);
+    // Feixe de varredura holográfica do radar
+    const sweepR = ((s.pulseT * 1.4) % 1) * 5.2;
+    const sc = project(0, -1.95, 9.6, w, h, 420, 0.42);
+    if (sc) {
+      ctx.strokeStyle = "rgba(0,240,255," + (0.45 * (1 - sweepR / 5.2)).toFixed(2) + ")";
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.ellipse(sc.x, sc.y, sweepR * 26, sweepR * 7, 0, 0, Math.PI * 2); ctx.stroke();
+    }
 
-    // Árvore Voxel decorativa no canto da ilha
-    const tr = rot(-4.8, 1.9);
-    drawCube3D(tr[0], -1.4, tr[1], 0.65, 1.2, 0.65, "#92400E", "#78350F", "#451A03", w, h, 430, 0.44, "");
-    drawCube3D(tr[0], -0.3, tr[1], 1.5, 1.2, 1.5, "#39FF88", "#10B981", "#047857", w, h, 430, 0.44, "");
+    // 4 Satélites 3D A, B, C, D flutuando em quadrantes luminosos
+    for (let i = 0; i < 4; i++) {
+      const sp = satPos[i];
+      const hoverY = sp.y + Math.sin(s.pulseT + i * 1.3) * 0.22;
+      const col = OPT_COLORS[i];
+      const isSel = i === s.selIdx && !readLocked;
 
-    // 4 Pilares Voxel de Minério (A, B, C, D) ordenados por profundidade Z
-    const items = pillarXs.map(function (lx, idx) {
-      const r = rot(lx, 0.3);
-      return { kind: "pillar", idx: idx, x: r[0], z: r[1] };
-    });
-    const prPlayer = rot(s.px, s.pz);
-    items.push({ kind: "player", x: prPlayer[0], z: prPlayer[1] });
-    items.sort(function (a, b) { return b.z - a.z; });
-
-    items.forEach(function (it) {
-      if (it.kind === "player") {
-        drawCustomCharacter(it.x, -1.42, it.z, {
-          visor: s.visor, hat: s.hat, walkPhase: s.walkPhase,
-          pickaxe: true, mineAnim: s.mineAnim
-        }, w, h, 430, 0.44);
-        return;
+      // Pedestal / feixe vertical na grade cartesiana
+      const pBase = project(sp.x, -1.95, sp.z, w, h, 420, 0.42);
+      const pSat = project(sp.x, hoverY, sp.z, w, h, 420, 0.42);
+      if (pBase && pSat) {
+        ctx.strokeStyle = isSel ? col : col + "44";
+        ctx.lineWidth = isSel ? 2.5 : 1.2;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath(); ctx.moveTo(pBase.x, pBase.y); ctx.lineTo(pSat.x, pSat.y); ctx.stroke();
+        ctx.setLineDash([]);
       }
-      const isSel = it.idx === s.selIdx;
-      const col = OPT_COLORS[it.idx];
-      const blocks = isSel ? 3 : 2;
-      for (let b = 0; b < blocks; b++) {
-        const lift = (isSel && b === blocks - 1) ? Math.sin(s.mineAnim * Math.PI) * 0.45 : 0;
-        drawCube3D(it.x, -1.38 + b * 1.12 + lift, it.z, 1.1, 1.1, 1.1, col, isSel ? "#FFFFFF" : col + "CC", "#1E293B", w, h, 430, 0.44, b === blocks - 1 ? LETTERS[it.idx] : "");
+
+      // Painéis solares laterais do satélite
+      drawQuad3D([
+        [sp.x - 1.35, hoverY - 0.28, sp.z], [sp.x - 0.55, hoverY - 0.28, sp.z],
+        [sp.x - 0.55, hoverY + 0.28, sp.z], [sp.x - 1.35, hoverY + 0.28, sp.z]
+      ], "#1E293B", col, w, h, 420, 0.42, 1.4);
+      drawQuad3D([
+        [sp.x + 0.55, hoverY - 0.28, sp.z], [sp.x + 1.35, hoverY - 0.28, sp.z],
+        [sp.x + 1.35, hoverY + 0.28, sp.z], [sp.x + 0.55, hoverY + 0.28, sp.z]
+      ], "#1E293B", col, w, h, 420, 0.42, 1.4);
+
+      drawCube3D(sp.x, hoverY, sp.z, 1.05, 1.05, 1.05, isSel ? "#FFFFFF" : col, col, "#0F172A", w, h, 420, 0.42, LETTERS[i]);
+
+      if (isSel && pSat) {
+        ctx.strokeStyle = "#FFFFFF";
+        ctx.lineWidth = 2.6;
+        ctx.beginPath(); ctx.arc(pSat.x, pSat.y, 34 + Math.sin(s.pulseT * 3) * 3, 0, Math.PI * 2); ctx.stroke();
       }
-      if (isSel && currentQuestion) {
-        const pTop = project(it.x, -1.38 + blocks * 1.12 + 0.95, it.z, w, h, 430, 0.44);
-        if (pTop) {
-          const alt = String(currentQuestion.alternativas[currentOrder[it.idx]] || "");
-          ctx.font = "800 13px system-ui, sans-serif";
+    }
+
+    // Canhão emissor inferior + feixe orbital ao confirmar
+    const pTurret = project(s.aimX * 0.45, -1.65, 4.2, w, h, 420, 0.42);
+    const pTarget = project(targetSat.x, targetSat.y + Math.sin(s.pulseT + s.selIdx * 1.3) * 0.22, targetSat.z, w, h, 420, 0.42);
+    if (pTurret && pTarget) {
+      if (s.beamT > 0) {
+        ctx.strokeStyle = "#FFFFFF";
+        ctx.lineWidth = 8;
+        ctx.beginPath(); ctx.moveTo(pTurret.x, pTurret.y); ctx.lineTo(pTarget.x, pTarget.y); ctx.stroke();
+        ctx.strokeStyle = OPT_COLORS[s.chosenIdx >= 0 ? s.chosenIdx : s.selIdx];
+        ctx.lineWidth = 14;
+        ctx.globalAlpha = 0.5;
+        ctx.beginPath(); ctx.moveTo(pTurret.x, pTurret.y); ctx.lineTo(pTarget.x, pTarget.y); ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+      ctx.fillStyle = "#0F172A";
+      ctx.strokeStyle = s.visor;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(pTurret.x, pTurret.y, 18, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+
+    stepSparks(s, dt, w, h, 420, 0.42);
+
+    if (!readLocked) {
+      const hudTxt = "SATÉLITE [" + LETTERS[s.selIdx] + "] NA MIRA · ← → OU MOUSE MUDA · ESPAÇO/CLIQUE DISPARA!";
+      ctx.font = "800 12px system-ui, sans-serif";
+      const bw = Math.max(380, Math.ceil(ctx.measureText(hudTxt).width) + 28);
+      ctx.fillStyle = "rgba(9,11,20,0.88)";
+      ctx.fillRect(w * 0.5 - bw * 0.5, 10, bw, 30);
+      ctx.strokeStyle = OPT_COLORS[s.selIdx];
+      ctx.lineWidth = 2;
+      ctx.strokeRect(w * 0.5 - bw * 0.5, 10, bw, 30);
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#FFFFFF";
+      ctx.fillText(hudTxt, w * 0.5, 29);
+    }
+  }
+
+  /* ------------------------------------------------------------------
+     5. DOMO DE CRISTAIS 3D — Forja Geométrica (Substitui Caixas Voxel + Câmera Q/E)
+     ------------------------------------------------------------------ */
+  function stepCrystalDome(dt, w, h) {
+    const s = state;
+    if (hoverIdx >= 0 && hoverIdx <= 3 && !readLocked && !s.answeredLock) s.selIdx = hoverIdx;
+    s.camPhase += dt * 1.4;
+    if (s.beamT > 0) s.beamT = Math.max(0, s.beamT - dt);
+
+    const bg = ctx.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, "#091326");
+    bg.addColorStop(1, "#0B192C");
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+
+    // Arco geodésico de vidro 3D ao fundo
+    ctx.strokeStyle = "rgba(57,255,136,0.20)";
+    ctx.lineWidth = 1.6;
+    for (let r = 1; r <= 3; r++) {
+      ctx.beginPath();
+      ctx.ellipse(w * 0.5, h * 0.62, w * (0.20 + r * 0.12), h * (0.22 + r * 0.14), 0, Math.PI, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Piso geométrico em perspectiva
+    drawQuad3D([[-6.0, -2.0, 4.2], [6.0, -2.0, 4.2], [6.0, -2.0, 15.0], [-6.0, -2.0, 15.0]], "#0D1E2E", "#39FF88", w, h, 420, 0.44, 2.0);
+
+    // Núcleo central do Domo
+    const pCore = project(0, 2.2, 11.6, w, h, 420, 0.44);
+    if (pCore) {
+      const grad = ctx.createRadialGradient(pCore.x, pCore.y, 4, pCore.x, pCore.y, 34);
+      grad.addColorStop(0, "#FFFFFF");
+      grad.addColorStop(0.5, s.chosenIdx >= 0 ? OPT_COLORS[s.chosenIdx] : "#00F0FF");
+      grad.addColorStop(1, "rgba(0,240,255,0)");
+      ctx.fillStyle = grad;
+      ctx.beginPath(); ctx.arc(pCore.x, pCore.y, 34, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // 4 Cristais Geométricos 3D (A, B, C, D) sobre pedestais luminosos
+    const crystalXs = [-4.0, -1.35, 1.35, 4.0];
+    const crystalZs = [10.4, 11.6, 11.6, 10.4];
+    for (let i = 0; i < 4; i++) {
+      const cx = crystalXs[i], cz = crystalZs[i];
+      const col = OPT_COLORS[i];
+      const isSel = i === s.selIdx && !readLocked;
+      const cy = -0.35 + Math.sin(s.camPhase * 2 + i) * 0.18 + (isSel ? 0.25 : 0);
+
+      // Pedestal
+      drawCube3D(cx, -1.65, cz, 1.5, 0.6, 1.5, isSel ? col + "99" : "#1E293B", "#0F172A", "#090E1A", w, h, 420, 0.44, "");
+
+      // Cristal facetado 3D (octaedro rotacionado)
+      const pTop = project(cx, cy + 1.15, cz, w, h, 420, 0.44);
+      const pBot = project(cx, cy - 0.95, cz, w, h, 420, 0.44);
+      const pL = project(cx - 0.72, cy + 0.1, cz, w, h, 420, 0.44);
+      const pR = project(cx + 0.72, cy + 0.1, cz, w, h, 420, 0.44);
+      if (pTop && pBot && pL && pR) {
+        ctx.fillStyle = isSel ? col : col + "BB";
+        ctx.strokeStyle = isSel ? "#FFFFFF" : col;
+        ctx.lineWidth = isSel ? 2.8 : 1.6;
+        ctx.beginPath();
+        ctx.moveTo(pTop.x, pTop.y);
+        ctx.lineTo(pR.x, pR.y);
+        ctx.lineTo(pBot.x, pBot.y);
+        ctx.lineTo(pL.x, pL.y);
+        ctx.closePath();
+        ctx.fill(); ctx.stroke();
+
+        const pMid = project(cx, cy + 0.1, cz, w, h, 420, 0.44);
+        if (pMid) {
+          ctx.font = "900 22px system-ui, sans-serif";
           ctx.textAlign = "center";
-          ctx.fillStyle = "#FFFFFF";
-          ctx.fillText("[" + LETTERS[it.idx] + "] " + (alt.length > 26 ? alt.slice(0, 24) + "…" : alt), pTop.x, pTop.y);
+          ctx.textBaseline = "middle";
+          ctx.fillStyle = "#090B14";
+          ctx.fillText(LETTERS[i], pMid.x, pMid.y);
+        }
+
+        if (s.beamT > 0 && i === s.chosenIdx && pCore) {
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 6;
+          ctx.beginPath(); ctx.moveTo(pTop.x, pTop.y); ctx.lineTo(pCore.x, pCore.y); ctx.stroke();
         }
       }
-    });
+    }
 
-    stepSparks(s, dt, w, h, 430, 0.44);
+    stepSparks(s, dt, w, h, 420, 0.44);
 
-    ctx.fillStyle = "rgba(9,11,20,0.86)";
-    ctx.fillRect(14, 10, 415, 28);
-    ctx.font = "800 12px system-ui, sans-serif";
-    ctx.textAlign = "left";
-    ctx.fillStyle = "#39FF88";
-    ctx.fillText("ALVO DA PICARETA: [" + LETTERS[s.selIdx] + "] · WASD ANDA · Q/E GIRA · ESPAÇO MINERA!", 22, 28);
+    if (!readLocked) {
+      const hudTxt = "CRISTAL [" + LETTERS[s.selIdx] + "] SELECIONADO · ← → OU MOUSE ESCOLHE · ESPAÇO/CLIQUE ENERGIZA!";
+      ctx.font = "800 12px system-ui, sans-serif";
+      const bw = Math.max(390, Math.ceil(ctx.measureText(hudTxt).width) + 28);
+      ctx.fillStyle = "rgba(9,11,20,0.88)";
+      ctx.fillRect(w * 0.5 - bw * 0.5, 10, bw, 30);
+      ctx.strokeStyle = OPT_COLORS[s.selIdx];
+      ctx.lineWidth = 2;
+      ctx.strokeRect(w * 0.5 - bw * 0.5, 10, bw, 30);
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#FFFFFF";
+      ctx.fillText(hudTxt, w * 0.5, 29);
+    }
+  }
+
+  function confirmZone(idx) {
+    if (!active || !state || state.answeredLock || readLocked) return;
+    const z = Math.max(0, Math.min(3, Number(idx) || 0));
+    if (mode === "starfox" || mode === "starfox_finale") {
+      const gateXs = [-4.2, -1.4, 1.4, 4.2];
+      state.shipX = gateXs[z];
+      state.targetLane = z;
+      state.lasers.push({ x: state.shipX - 0.52, y: state.shipY, z: 3.5, col: OPT_COLORS[z] });
+      state.lasers.push({ x: state.shipX + 0.52, y: state.shipY, z: 3.5, col: OPT_COLORS[z] });
+      spawn3DSparks(state, gateXs[z], 0.05, state.gatesZ, OPT_COLORS[z], 20);
+      AlunoSFX.play("laser");
+      triggerOption(z, state.energyBonus + 8);
+    } else if (mode === "runner") {
+      const laneXs = [-3.6, -1.2, 1.2, 3.6];
+      state.lane = z;
+      state.chosenLane = z;
+      state.turboAnim = 0.65;
+      spawn3DSparks(state, laneXs[z], -0.8, 5.2, OPT_COLORS[z], 20);
+      AlunoSFX.play("crate");
+      triggerOption(z, state.energyBonus + 5);
+    } else if (mode === "fallguys_platforms") {
+      const platCenters = [-4.2, -1.4, 1.4, 4.2];
+      state.px = platCenters[z];
+      state.targetPlat = z;
+      state.chosenPlat = z;
+      state.collapsed = true;
+      spawn3DSparks(state, platCenters[z], -1.4, 9.4, OPT_COLORS[z], 20);
+      AlunoSFX.play("crate");
+      triggerOption(z, 10);
+    } else if (mode === "orbital_radar") {
+      const xs = [-4.2, -1.4, 1.4, 4.2];
+      state.selIdx = z;
+      state.chosenIdx = z;
+      state.beamT = 0.65;
+      spawn3DSparks(state, xs[z], 1.4, 11.8, OPT_COLORS[z], 22);
+      AlunoSFX.play("laser");
+      triggerOption(z, 10);
+    } else {
+      const xs = [-4.0, -1.35, 1.35, 4.0];
+      state.selIdx = z;
+      state.chosenIdx = z;
+      state.beamT = 0.65;
+      spawn3DSparks(state, xs[z], 0.4, 11.0, OPT_COLORS[z], 22);
+      AlunoSFX.play("crate");
+      triggerOption(z, 10);
+    }
   }
 
   function frame(ts) {
@@ -1118,17 +1056,33 @@ const Overpass3D = (function () {
     if (mode === "starfox" || mode === "starfox_finale") stepStarFox(dt, w, h);
     else if (mode === "runner") stepRunner(dt, w, h);
     else if (mode === "fallguys_platforms") stepFallGuysPlatforms(dt, w, h);
-    else if (mode === "fallguys_carry") stepFallGuysCarry(dt, w, h);
-    else stepVoxelForge(dt, w, h);
+    else if (mode === "orbital_radar") stepOrbitalRadar(dt, w, h);
+    else stepCrystalDome(dt, w, h);
+
+    if (readLocked && state && !state.answeredLock) {
+      const lockTxt = "📖 LEIA A QUESTÃO ACIMA — COMANDOS LIBERAM EM BREVE";
+      ctx.font = "800 12.5px system-ui, sans-serif";
+      const bw = Math.max(380, Math.ceil(ctx.measureText(lockTxt).width) + 28);
+      ctx.fillStyle = "rgba(9,11,20,0.92)";
+      ctx.fillRect(w * 0.5 - bw * 0.5, 10, bw, 30);
+      ctx.strokeStyle = "#FFB800";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(w * 0.5 - bw * 0.5, 10, bw, 30);
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "#FFB800";
+      ctx.fillText(lockTxt, w * 0.5, 25);
+    }
 
     if (state && state.flashT > 0) {
       state.flashT = Math.max(0, state.flashT - dt);
+      ctx.font = "800 12.5px system-ui, sans-serif";
+      const fbw = Math.max(460, Math.ceil(ctx.measureText(state.flashMsg).width) + 28);
       ctx.fillStyle = "rgba(9,11,20,0.90)";
-      ctx.fillRect(w * 0.5 - 235, h - 44, 470, 32);
+      ctx.fillRect(w * 0.5 - fbw * 0.5, h - 44, fbw, 32);
       ctx.strokeStyle = "#FFB800";
       ctx.lineWidth = 2;
-      ctx.strokeRect(w * 0.5 - 235, h - 44, 470, 32);
-      ctx.font = "800 12.5px system-ui, sans-serif";
+      ctx.strokeRect(w * 0.5 - fbw * 0.5, h - 44, fbw, 32);
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillStyle = "#FFFFFF";
@@ -1140,54 +1094,33 @@ const Overpass3D = (function () {
 
   function handleDiscreteKey(code) {
     if (!active || !state || state.answeredLock) return;
-    if (mode === "runner") {
-      if ((code === "ArrowLeft" || code === "KeyA") && state.lane > 0) state.lane--;
-      if ((code === "ArrowRight" || code === "KeyD") && state.lane < 3) state.lane++;
-      if ((code === "ArrowUp" || code === "KeyW" || code === "Space") && state.y === 0) {
-        state.vy = 11.8; AlunoSFX.play("laser");
-      }
-      if (code === "ArrowDown" || code === "KeyS") state.slideT = 0.60;
-      if (code === "ShiftLeft" || code === "ShiftRight") {
-        state.spinT = 0.45; AlunoSFX.play("crate");
-      }
+    if (readLocked) return;
+    if (mode === "starfox" || mode === "starfox_finale") {
+      if ((code === "ArrowLeft" || code === "KeyA") && (state.targetLane || 0) > 0) { state.targetLane = (state.targetLane || 0) - 1; hoverIdx = -1; }
+      if ((code === "ArrowRight" || code === "KeyD") && (state.targetLane || 0) < 3) { state.targetLane = (state.targetLane || 0) + 1; hoverIdx = -1; }
+      if (code === "Space") confirmZone(state.targetLane || 0);
+    } else if (mode === "runner") {
+      if ((code === "ArrowLeft" || code === "KeyA") && state.lane > 0) { state.lane--; hoverIdx = -1; }
+      if ((code === "ArrowRight" || code === "KeyD") && state.lane < 3) { state.lane++; hoverIdx = -1; }
+      if (code === "Space") confirmZone(state.lane);
     } else if (mode === "fallguys_platforms") {
-      if (code === "ShiftLeft" || code === "ShiftRight") {
-        const platCenters = [-4.2, -1.4, 1.4, 4.2];
-        let curPlat = 0, minD = 99;
-        for (let i = 0; i < 4; i++) {
-          const d = Math.abs(state.px - platCenters[i]);
-          if (d < minD) { minD = d; curPlat = i; }
-        }
-        state.collapsed = true;
-        triggerOption(curPlat, 15);
+      if ((code === "ArrowLeft" || code === "KeyA") && (state.targetPlat || 0) > 0) { state.targetPlat = (state.targetPlat || 0) - 1; hoverIdx = -1; }
+      if ((code === "ArrowRight" || code === "KeyD") && (state.targetPlat || 0) < 3) { state.targetPlat = (state.targetPlat || 0) + 1; hoverIdx = -1; }
+      if (code === "Space" || code === "ShiftLeft" || code === "ShiftRight") {
+        confirmZone(state.targetPlat || 0);
       }
-    } else if (mode === "fallguys_carry" && code === "Space") {
-      if (state.carrying >= 0) {
-        if (state.pz <= 6.5 && Math.abs(state.px) <= 3.4) {
-          spawn3DSparks(state, state.px, -1.0, state.pz, "#39FF88", 22);
-          triggerOption(state.carrying, 15);
-        } else {
-          const cb = state.cubes[state.carrying];
-          cb.x = state.px; cb.z = state.pz;
-          state.carrying = -1;
-        }
-      } else {
-        for (let i = 0; i < state.cubes.length; i++) {
-          const cb = state.cubes[i];
-          if (Math.hypot(cb.x - state.px, cb.z - state.pz) < 1.95) {
-            state.carrying = cb.pos;
-            AlunoSFX.play("crate");
-            break;
-          }
-        }
-      }
-    } else if (mode === "voxel_forge" && code === "Space") {
-      state.mineAnim = 1;
-      const cosA = Math.cos(state.camAng), sinA = Math.sin(state.camAng);
-      const lx = [-3.6, -1.2, 1.2, 3.6][state.selIdx];
-      spawn3DSparks(state, lx * cosA - 0.3 * sinA, 0.8, lx * sinA + 0.3 * cosA + 11.8, OPT_COLORS[state.selIdx], 20);
-      triggerOption(state.selIdx, 12);
+    } else if (mode === "orbital_radar" || mode === "crystal_dome") {
+      if ((code === "ArrowLeft" || code === "KeyA") && state.selIdx > 0) { state.selIdx--; hoverIdx = -1; }
+      if ((code === "ArrowRight" || code === "KeyD") && state.selIdx < 3) { state.selIdx++; hoverIdx = -1; }
+      if (code === "Space") confirmZone(state.selIdx);
     }
+  }
+
+  function zoneFromMouseEvent(e) {
+    if (!canvas) return -1;
+    const rect = canvas.getBoundingClientRect();
+    const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
+    return Math.max(0, Math.min(3, Math.floor(relX * 4)));
   }
 
   function mount(canvasEl, episodio, question, order, userProfile, cbs) {
@@ -1201,6 +1134,8 @@ const Overpass3D = (function () {
     currentOrder = order || [0, 1, 2, 3];
     profile = userProfile || {};
     callbacks = cbs || {};
+    readLocked = !!callbacks.readLocked;
+    hoverIdx = -1;
     keys = {};
     state = makeInitialState(mode);
     active = true;
@@ -1215,8 +1150,22 @@ const Overpass3D = (function () {
       keys[e.code] = true;
     };
     keyupFn = function (e) { keys[e.code] = false; };
+    mousemoveFn = function (e) {
+      if (!active || !state || state.answeredLock) return;
+      hoverIdx = zoneFromMouseEvent(e);
+    };
+    mouseleaveFn = function () { hoverIdx = -1; };
+    clickFn = function (e) {
+      if (!active || !state || state.answeredLock || readLocked) return;
+      const z = zoneFromMouseEvent(e);
+      if (z >= 0) confirmZone(z);
+    };
+
     window.addEventListener("keydown", keydownFn);
     window.addEventListener("keyup", keyupFn);
+    canvas.addEventListener("mousemove", mousemoveFn);
+    canvas.addEventListener("mouseleave", mouseleaveFn);
+    canvas.addEventListener("click", clickFn);
     rafId = requestAnimationFrame(frame);
   }
 
@@ -1226,11 +1175,23 @@ const Overpass3D = (function () {
     rafId = null;
     if (keydownFn) window.removeEventListener("keydown", keydownFn);
     if (keyupFn) window.removeEventListener("keyup", keyupFn);
+    if (canvas) {
+      if (mousemoveFn) canvas.removeEventListener("mousemove", mousemoveFn);
+      if (mouseleaveFn) canvas.removeEventListener("mouseleave", mouseleaveFn);
+      if (clickFn) canvas.removeEventListener("click", clickFn);
+    }
     keydownFn = null;
     keyupFn = null;
+    mousemoveFn = null;
+    mouseleaveFn = null;
+    clickFn = null;
   }
 
-  return { mount: mount, unmount: unmount };
+  function setReadLocked(v) {
+    readLocked = !!v;
+  }
+
+  return { mount: mount, unmount: unmount, setReadLocked: setReadLocked };
 })();
 
 /* ============================================================================

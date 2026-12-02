@@ -17,6 +17,7 @@
           <div style="display:flex; align-items:center; gap:6px;">
             <span class="hero-kicker" style="font-size:10px;">ESTAÇÃO REMI-IX // TELÃO CENTRAL</span>
             <span id="hostNetModeBadge" class="badge badge-gold" style="font-size:10px;">⚠️ Modo Local</span>
+            <span id="hostSyncBadge" class="badge badge-green" style="display:none; font-size:10px;">✓ Sincronizado</span>
             <span id="cloudResumeBadge" class="badge badge-green" style="display:none; font-size:10px;">☁️ Retomada do Firebase</span>
           </div>
           <div style="display:flex; gap:6px; margin-top:2px;">
@@ -48,7 +49,15 @@
         <button type="button" id="btnPaintball" class="btn btn-magenta btn-sm" title="Rodada opcional recreativa sem nota (2m30s)">🎨 Paintball (Sem Nota)</button>
         <button type="button" id="btnSimBots" class="btn btn-sm">Simular 36</button>
         <button type="button" id="btnMusic" class="btn btn-sm btn-primary">🎵 Música: OFF</button>
-        <input type="range" id="rngMusicVol" min="0.02" max="0.25" step="0.01" value="0.09" title="Volume da Música Central" style="width:58px; accent-color:var(--cyan);">
+        <select id="selMusicVibe" class="input-neon" title="Vibe Musical do Telão" style="width:auto; padding:4px 6px; font-size:11.5px;">
+          <option value="auto">Auto (Dinâmico)</option>
+          <option value="synthwave">Synthwave</option>
+          <option value="lofi">Lo-Fi Foco</option>
+          <option value="cyberpunk">Cyberpunk</option>
+          <option value="arcade">Arcade Funk</option>
+          <option value="paintball">Festa Neon</option>
+        </select>
+        <input type="range" id="rngMusicVol" min="0.02" max="0.25" step="0.01" value="0.09" title="Volume da Música Central" style="width:52px; accent-color:var(--cyan);">
         <button type="button" id="btnModoSol" class="btn btn-sm">Modo Sol</button>
         <button type="button" id="btnCloudCfg" class="btn btn-sm">Rede / Sheets</button>
         <button type="button" id="btnCsv" class="btn btn-sm">CSV</button>
@@ -88,6 +97,7 @@
             <div style="font-size:10.5px; font-weight:700; color:var(--ink-muted);">AMEAÇA IMINENTE</div>
             <div id="centerTimer" class="timer-val" style="font-size:36px; font-weight:800; line-height:1; color:var(--cyan);">35:00</div>
             <div style="display:flex; gap:5px; justify-content:flex-end; align-items:center; margin-top:4px;">
+              <span id="centerChaosBadge" class="badge badge-gold" style="display:none; font-size:10.5px;">⚡ 2× PONTOS</span>
               <span id="centerClimaxBadge" class="climax-badge" style="display:none;">🚨 CLÍMAX 1,5×</span>
               <span id="centerStatusBadge" class="badge badge-cyan">LOBBY ABERTO</span>
             </div>
@@ -160,6 +170,10 @@
           <label style="font-size:12px; font-weight:700; color:var(--ink-muted);">Tentativas Detetive/Caso (1–3)</label>
           <input id="inpRuleDet" class="input-neon" type="number" min="1" max="3" value="1">
         </div>
+        <div style="grid-column:1 / -1;">
+          <label style="font-size:12px; font-weight:700; color:var(--ink-muted);">Meta Tasks por Aluno para 100% da Equipe (4–20)</label>
+          <input id="inpRuleGoal" class="input-neon" type="number" min="4" max="20" value="12">
+        </div>
       </div>
       <div style="margin-top:16px; display:flex; justify-content:flex-end; gap:8px;">
         <button type="button" id="btnSaveRules" class="btn btn-primary">Aplicar Regras Agora</button>
@@ -228,6 +242,9 @@
       let sala = (params.get("sala") || "9A").toUpperCase();
       let snapNow = null;
       let prevTasks = 0;
+      let prevRevealedCount = 0;
+      let prevOpenCaseCount = 0;
+      let prev100Teams = {};
       let botTimer = null;
 
       function esc(s) {
@@ -253,6 +270,10 @@
         document.getElementById("footerRoom").textContent = sala;
         selSala.onchange = function () {
           stopBotsIfRunning();
+          prevTasks = 0;
+          prevRevealedCount = 0;
+          prevOpenCaseCount = 0;
+          prev100Teams = {};
           sala = this.value;
           document.getElementById("footerRoom").textContent = sala;
           OverpassNet.initHost(sala, render);
@@ -286,15 +307,18 @@
 
         document.getElementById("btnStartMatch").onclick = function () {
           TelaoMusic.setMood("mission");
+          TelaoMusic.playStinger("start");
           OverpassNet.dispatch({ type: "HOST_CMD", cmd: "START_MATCH" });
         };
 
         document.getElementById("btnAccelerate").onclick = function () {
+          TelaoMusic.playStinger("overclock");
           OverpassNet.dispatch({ type: "HOST_CMD", cmd: "ACCELERATE_CLIMAX" });
         };
 
         document.getElementById("btnPaintball").onclick = function () {
           TelaoMusic.setMood("paintball");
+          TelaoMusic.playStinger("victory");
           OverpassFX.victoryBurst();
           OverpassNet.dispatch({ type: "HOST_CMD", cmd: "START_PAINTBALL", duracaoSeg: 150 });
         };
@@ -305,10 +329,12 @@
         };
 
         document.getElementById("btnChaos").onclick = function () {
+          TelaoMusic.playStinger("overclock");
           OverpassNet.dispatch({ type: "HOST_CMD", cmd: "TRIGGER_CHAOS" });
         };
 
         document.getElementById("btnFinish").onclick = function () {
+          TelaoMusic.playStinger("victory");
           OverpassFX.victoryBurst();
           OverpassNet.dispatch({ type: "HOST_CMD", cmd: "FINISH_MATCH" });
         };
@@ -317,6 +343,10 @@
           const on = TelaoMusic.toggle();
           this.textContent = on ? "🎵 Música: ON" : "🎵 Música: OFF";
           this.classList.toggle("btn-green", on);
+        };
+        document.getElementById("selMusicVibe").onchange = function () {
+          TelaoMusic.setVibe(this.value);
+          this.blur();
         };
         document.getElementById("rngMusicVol").oninput = function () {
           TelaoMusic.setVolume(this.value);
@@ -334,11 +364,12 @@
 
         // Modal Calibrar Regras
         document.getElementById("btnRules").onclick = function () {
-          const r = (snapNow && snapNow.rules) || { tasksPerSab: 2, sabCooldownSec: 25, maxSabCharges: 2, detAttempts: 1 };
+          const r = (snapNow && snapNow.rules) || { tasksPerSab: 2, tasksPerStudentGoal: 12, sabCooldownSec: 25, maxSabCharges: 2, detAttempts: 1 };
           document.getElementById("inpRuleTasks").value = r.tasksPerSab;
           document.getElementById("inpRuleCd").value = r.sabCooldownSec;
           document.getElementById("inpRuleMax").value = r.maxSabCharges;
           document.getElementById("inpRuleDet").value = r.detAttempts;
+          document.getElementById("inpRuleGoal").value = r.tasksPerStudentGoal || 12;
           document.getElementById("modalRules").style.display = "flex";
         };
         document.getElementById("btnCloseRules").onclick = function () {
@@ -350,6 +381,7 @@
             cmd: "UPDATE_RULES",
             rules: {
               tasksPerSab: Number(document.getElementById("inpRuleTasks").value),
+              tasksPerStudentGoal: Number(document.getElementById("inpRuleGoal").value),
               sabCooldownSec: Number(document.getElementById("inpRuleCd").value),
               maxSabCharges: Number(document.getElementById("inpRuleMax").value),
               detAttempts: Number(document.getElementById("inpRuleDet").value)
@@ -509,7 +541,26 @@
 
       function render(snap) {
         snapNow = snap;
-        TelaoMusic.setMood(snap.status === "PAINTBALL" ? "paintball" : (snap.status === "ACTIVE" ? (snap.climax ? "climax" : "mission") : "lobby"));
+        const chaosLive = !!(snap.chaos && snap.chaos.endsAt > snap.now);
+        TelaoMusic.setEpisode(snap.episodio);
+        TelaoMusic.setMood(snap.status === "PAINTBALL" ? "paintball" : (snap.status === "ACTIVE" ? (snap.climax ? "climax" : (chaosLive ? "overclock" : "mission")) : "lobby"));
+
+        const cArr = ["VORTICE", "ECLIPSE", "FORJA", "RAIJIN"];
+        cArr.forEach(function (cid) {
+          const stab = Math.round((snap.clans && snap.clans[cid] && snap.clans[cid].stability) || 0);
+          if (!prev100Teams[cid] && stab >= 100) {
+            prev100Teams[cid] = true;
+            TelaoMusic.playStinger("milestone");
+          } else if (stab < 100) {
+            prev100Teams[cid] = false;
+          }
+        });
+        const revCount = (snap.revealedCases && snap.revealedCases.length) || 0;
+        if (revCount > prevRevealedCount) TelaoMusic.playStinger("detective");
+        prevRevealedCount = revCount;
+        const openCount = Object.keys(snap.openCasesByClan || {}).length;
+        if (openCount > prevOpenCaseCount) TelaoMusic.playStinger("sabotage");
+        prevOpenCaseCount = openCount;
 
         const selEpEl = document.getElementById("selEpisodio");
         if (document.activeElement !== selEpEl) selEpEl.value = String(snap.episodio);
@@ -518,20 +569,44 @@
         document.getElementById("cloudResumeBadge").style.display = snap.resumedFromCloud ? "inline-flex" : "none";
         const netCfg = OverpassNet.getConfig();
         const hostBadge = document.getElementById("hostNetModeBadge");
+        const syncBadge = document.getElementById("hostSyncBadge");
+        const syncInfo = OverpassNet.getSyncStatus ? OverpassNet.getSyncStatus() : { status: snap.syncStatus || "idle", err: snap.syncErr || "" };
         if (netCfg.dbUrl && netCfg.apiKey) {
           hostBadge.textContent = "☁️ Firebase ON";
           hostBadge.className = "badge badge-green";
+          if (syncBadge) {
+            syncBadge.style.display = "inline-flex";
+            if (syncInfo.status === "synced") {
+              syncBadge.textContent = "✓ Sincronizado";
+              syncBadge.className = "badge badge-green";
+              syncBadge.style = "display:inline-flex; font-size:10px;";
+              syncBadge.title = "Comandos publicados para os Chromebooks";
+            } else if (syncInfo.status === "error") {
+              syncBadge.textContent = "⚠️ Reenviando...";
+              syncBadge.className = "badge";
+              syncBadge.style = "display:inline-flex; font-size:10px; color:var(--danger); border-color:var(--danger);";
+              syncBadge.title = syncInfo.err || "Tentando reconectar...";
+            } else {
+              syncBadge.textContent = "🔄 Enviando...";
+              syncBadge.className = "badge badge-gold";
+              syncBadge.style = "display:inline-flex; font-size:10px;";
+              syncBadge.title = "Sincronizando estado com Firebase";
+            }
+          }
         } else if (netCfg.dbUrl) {
           hostBadge.textContent = "⚠️ Falta API Key";
           hostBadge.className = "badge badge-gold";
+          if (syncBadge) syncBadge.style.display = "none";
         } else {
           hostBadge.textContent = "⚠️ Modo Local";
           hostBadge.className = "badge badge-gold";
+          if (syncBadge) syncBadge.style.display = "none";
         }
+        document.getElementById("centerChaosBadge").style.display = chaosLive ? "inline-flex" : "none";
         document.getElementById("centerClimaxBadge").style.display = (snap.climax && snap.status === "ACTIVE") ? "inline-flex" : "none";
 
-        const rCfg = snap.rules || { tasksPerSab: 2, sabCooldownSec: 25, detAttempts: 1 };
-        document.getElementById("footerRulesTxt").textContent = "Regra ativa: " + rCfg.tasksPerSab + " Tasks = 1 Sabotagem · CD " + rCfg.sabCooldownSec + "s · " + rCfg.detAttempts + " tent. Detetive";
+        const rCfg = snap.rules || { tasksPerSab: 2, tasksPerStudentGoal: 12, sabCooldownSec: 25, detAttempts: 1 };
+        document.getElementById("footerRulesTxt").textContent = "Meta: " + (rCfg.tasksPerStudentGoal || 12) + " tasks/aluno · " + rCfg.tasksPerSab + " Tasks = 1 Sabotagem · CD " + rCfg.sabCooldownSec + "s · " + rCfg.detAttempts + " tent. Det.";
 
         const epMeta = OVERPASS_BANK.episodios.find(function (e) { return e.numero === snap.episodio; }) || OVERPASS_BANK.episodios[0];
         const mode3d = OVERPASS_3D_MODES[snap.episodio] || OVERPASS_3D_MODES[1];
@@ -547,7 +622,6 @@
         document.getElementById("centerStatusBadge").textContent = stMap[snap.status] || snap.status;
 
         const pZone = document.getElementById("centerProgressZone");
-        const cArr = ["VORTICE", "ECLIPSE", "FORJA", "RAIJIN"];
         if (snap.status === "PAINTBALL") {
           const totalPaint = cArr.reduce(function (acc, k) { return acc + (snap.clans[k].paintSplats || 1); }, 0);
           pZone.innerHTML = `
@@ -587,8 +661,8 @@
         if (snap.status === "LOBBY") {
           const r = snap.rosterByClan || {};
           fBanner.innerHTML = `<div class="toast-banner" style="background:rgba(0,240,255,0.12); border-color:var(--cyan); font-size:12px;">
-            <span>LOBBY (Máx ${snap.teamCap}/eq): Vórtice (${(r.VORTICE || []).length}) · Eclipse (${(r.ECLIPSE || []).length}) · Bio-Forja (${(r.FORJA || []).length}) · Raijin (${(r.RAIJIN || []).length})</span>
-            <span class="badge badge-cyan">⚖️ Auto-Equilíbrio</span>
+            <span><strong>Aula ${epMeta.numero} (${esc(epMeta.titulo)}) no Lobby</strong> · Máx ${snap.teamCap}/eq · Vórtice (${(r.VORTICE || []).length}) · Eclipse (${(r.ECLIPSE || []).length}) · Bio-Forja (${(r.FORJA || []).length}) · Raijin (${(r.RAIJIN || []).length})</span>
+            <span class="badge badge-green">▶ Clique INICIAR p/ abrir nos Chromebooks</span>
           </div>`;
         } else if (snap.revealedCases && snap.revealedCases.length) {
           const latest = snap.revealedCases[0];

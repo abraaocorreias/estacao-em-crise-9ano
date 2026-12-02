@@ -25,6 +25,7 @@ const OverpassNet = (function () {
   const LS_CFG_KEY = "overpass_fb_cfg_v2";
   const LS_HOST_AUTH_KEY = "overpass_fb_host_auth_v2";
   const LS_CLIENT_KEY = "overpass_client_secret_v2";
+  const DEFAULT_GH_DB_URL = "https://retafinal9ano-default-rtdb.firebaseio.com";
 
   let role = "client"; // "host" | "client"
   let currentRoom = "9A";
@@ -42,7 +43,13 @@ const OverpassNet = (function () {
   let hostInboxTimer = null;
   let hostClockTimer = null;
   let hostPublicThrottle = null;
+  let hostRetryTimer = null;
+  let sseReconnectTimer = null;
   let hostDirtyPrivate = false;
+  let hostUserMutated = false;
+  let hostSyncStatus = "idle"; // "idle" | "syncing" | "synced" | "error"
+  let hostSyncErr = "";
+  let hostLastSyncAt = 0;
   let pubInFlight = false;
   let pubQueued = false;
   let privInFlight = false;
@@ -55,6 +62,10 @@ const OverpassNet = (function () {
   let clientPullNowFn = null;
   let lastRemoteSig = "";
   let claimPromises = {};
+
+  function sleepMs(ms) {
+    return new Promise(function (resolve) { setTimeout(resolve, ms); });
+  }
 
   async function fetchWithTimeout(url, opts, timeoutMs) {
     const ms = timeoutMs || 8000;
@@ -72,6 +83,11 @@ const OverpassNet = (function () {
   try {
     const savedCfg = JSON.parse(localStorage.getItem(LS_CFG_KEY) || "null");
     if (savedCfg && typeof savedCfg === "object") fbCfg = Object.assign(fbCfg, savedCfg);
+  } catch (e) {}
+  try {
+    if (!fbCfg.dbUrl && typeof window !== "undefined" && window.location && /\.github\.io$/i.test(window.location.hostname || "") && !/[?&]local=1\b/.test(window.location.search || "")) {
+      fbCfg.dbUrl = DEFAULT_GH_DB_URL;
+    }
   } catch (e) {}
   try {
     const savedAuth = JSON.parse(localStorage.getItem(LS_HOST_AUTH_KEY) || "null");
@@ -123,6 +139,7 @@ const OverpassNet = (function () {
   function defaultRules() {
     return {
       tasksPerSab: 2,
+      tasksPerStudentGoal: 12,
       sabCooldownSec: 25,
       maxSabCharges: 2,
       detAttempts: 1,
@@ -134,7 +151,7 @@ const OverpassNet = (function () {
 
   function createRoomState(room, epNum, durMin, keepCampaignFrom) {
     const m = epMeta(epNum || 1);
-    const durSec = (Number(durMin) || 33) * 60;
+    const durSec = (Number(durMin) || 35) * 60;
     const clans = {};
     CLANS.forEach(function (cid) {
       clans[cid] = {
@@ -142,7 +159,7 @@ const OverpassNet = (function () {
         nome: CLAN_NAMES[cid],
         stability: 0,
         tasksDone: 0,
-        tasksGoal: 18,
+        tasksGoal: 24,
         score: 0,
         shields: 0,
         pistaBoostUntil: 0,
@@ -158,6 +175,7 @@ const OverpassNet = (function () {
       episodio: m.numero,
       status: "LOBBY", // LOBBY | ACTIVE | PAINTBALL | PAUSED_BOARD | VICTORY | DEFEAT
       climax: false,
+      cmdSeq: keepCampaignFrom ? (Number(keepCampaignFrom.cmdSeq) || 0) : 0,
       projectedQuestionId: null,
       updatedAt: Date.now(),
       rules: keepCampaignFrom && keepCampaignFrom.rules ? Object.assign(defaultRules(), keepCampaignFrom.rules) : defaultRules(),
@@ -167,7 +185,7 @@ const OverpassNet = (function () {
         bossNome: m.bossNome,
         bossTitulo: m.bossTitulo,
         tasksDone: 0,
-        tasksGoal: 48,
+        tasksGoal: 96,
         furyActive: false
       },
       chaos: null,
@@ -221,10 +239,11 @@ const OverpassNet = (function () {
 
   function recalcGoals(st) {
     const counts = countByClan(st, null);
+    const perStudent = Math.max(4, Math.min(20, Number(st.rules && st.rules.tasksPerStudentGoal) || 12));
     let totalGoal = 0;
     CLANS.forEach(function (cid) {
       const nTeam = Math.max(2, counts[cid] || 0);
-      const goal = nTeam * 6; // Meta: ~6 tasks por integrante para 100% de estabilidade
+      const goal = nTeam * perStudent;
       st.clans[cid].tasksGoal = goal;
       st.clans[cid].stability = Math.min(100, Math.round((st.clans[cid].tasksDone / Math.max(1, goal)) * 100));
       totalGoal += goal;
@@ -238,6 +257,7 @@ const OverpassNet = (function () {
     st.sala = cleanRoom(st.sala || currentRoom);
     st.episodio = Number(st.episodio) || 1;
     st.status = st.status || "LOBBY";
+    st.cmdSeq = Number(st.cmdSeq) || 0;
     st.rules = Object.assign(defaultRules(), st.rules || {});
     if (!st.timer || typeof st.timer !== "object") {
       st.timer = { durationSec: 2100, matchDurationSec: 2100, startedAt: 0, remainingSec: 2100 };
@@ -555,6 +575,7 @@ const OverpassNet = (function () {
 
     if (type === "AUTO_BALANCE") {
       runAutoBalance(st);
+      st.cmdSeq = (Number(st.cmdSeq) || 0) + 1;
       addFeed(st, "sys", "Professor balanceou automaticamente as 4 equipes (limite ⌈N/4⌉)!", null);
       return { ok: true };
     }
@@ -602,7 +623,9 @@ const OverpassNet = (function () {
         const chaosFactor = (st.chaos && st.chaos.id === "OVERCLOCK_2X") ? 2.0 : 1.0;
         const pitaFactor = (action.bonusPitagoras && st.episodio === 6) ? 2.5 : 1.0;
 
-        const basePts = isBinaryTask ? 180 : 100;
+        let basePts = isBinaryTask ? 180 : 100;
+        if (!isBinaryTask && Number(action.dificuldade) === 3) basePts += 40;
+        if (action.usedHint) basePts = Math.max(60, basePts - 20);
         pts = Math.round((basePts + Math.min(60, p.cmb * 10)) * debuffFactor * chaosFactor * pitaFactor);
 
         p.pts += pts;
@@ -612,7 +635,7 @@ const OverpassNet = (function () {
         clan.tasksDone++;
         st.station.tasksDone++;
 
-        const unitStab = (100 / Math.max(6, clan.tasksGoal || 18)) * (isBinaryTask ? 2.2 : 1.0);
+        const unitStab = (100 / Math.max(6, clan.tasksGoal || 24)) * (isBinaryTask ? 1.5 : 1.0);
         stabGain = Math.max(1, Math.round(unitStab * debuffFactor * climaxFactor));
         const prevStab = clan.stability || 0;
         clan.stability = Math.min(100, prevStab + stabGain);
@@ -818,9 +841,10 @@ const OverpassNet = (function () {
 
     if (type === "HOST_CMD") {
       const cmd = action.cmd;
+      const prevSeq = Number(st.cmdSeq) || 0;
       if (cmd === "RESET_ROOM") {
         const keepCamp = action.keepCampaign !== false ? st : null;
-        const nextSt = createRoomState(st.sala, action.episodio || st.episodio, action.duracaoMin || 33, keepCamp);
+        const nextSt = createRoomState(st.sala, action.episodio || st.episodio, action.duracaoMin || 35, keepCamp);
         Object.keys(st).forEach(function (k) { delete st[k]; });
         Object.assign(st, nextSt);
       } else if (cmd === "SELECT_EPISODE") {
@@ -832,10 +856,14 @@ const OverpassNet = (function () {
       } else if (cmd === "UPDATE_RULES") {
         if (action.rules && typeof action.rules === "object") {
           st.rules.tasksPerSab = Math.max(1, Math.min(6, Number(action.rules.tasksPerSab) || 2));
+          if (action.rules.tasksPerStudentGoal !== undefined) {
+            st.rules.tasksPerStudentGoal = Math.max(4, Math.min(20, Number(action.rules.tasksPerStudentGoal) || 12));
+            recalcGoals(st);
+          }
           st.rules.sabCooldownSec = Math.max(10, Math.min(90, Number(action.rules.sabCooldownSec) || 25));
           st.rules.maxSabCharges = Math.max(1, Math.min(4, Number(action.rules.maxSabCharges) || 2));
           st.rules.detAttempts = Math.max(1, Math.min(3, Number(action.rules.detAttempts) || 1));
-          addFeed(st, "sys", "Regras calibradas ao vivo: " + st.rules.tasksPerSab + " tasks/poder · CD " + st.rules.sabCooldownSec + "s · máx " + st.rules.maxSabCharges + " poderes.", null);
+          addFeed(st, "sys", "Regras calibradas ao vivo: " + st.rules.tasksPerSab + " tasks/poder · meta " + st.rules.tasksPerStudentGoal + " tasks/aluno · CD " + st.rules.sabCooldownSec + "s.", null);
         }
       } else if (cmd === "SET_TIMER") {
         const curRem = calcRemaining(st, now);
@@ -914,6 +942,7 @@ const OverpassNet = (function () {
         st.status = "VICTORY";
         addFeed(st, "victory", "Partida encerrada pelo Professor — Pódio, Detetives e Raio-X liberados!", null);
       }
+      st.cmdSeq = prevSeq + 1;
       return { ok: true };
     }
 
@@ -970,6 +999,9 @@ const OverpassNet = (function () {
       episodio: st.episodio,
       status: st.status,
       climax: !!st.climax,
+      cmdSeq: st.cmdSeq || 0,
+      syncStatus: hostSyncStatus,
+      syncErr: hostSyncErr,
       resumedFromCloud: resumedFromCloud,
       projectedQuestionId: st.projectedQuestionId || null,
       rules: st.rules || defaultRules(),
@@ -1081,88 +1113,177 @@ const OverpassNet = (function () {
     return hostAuth.idToken;
   }
 
-  async function claimHostAndResumeRoom(room) {
-    resumedFromCloud = false;
-    if (!fbCfg.dbUrl || !fbCfg.apiKey) return false;
-    const token = await ensureHostIdToken();
+  async function claimHostAuthOnly(room, token) {
     const base = trimSlash(fbCfg.dbUrl);
     const pinHash = await sha256Hex("overpass_pin_v2::" + (fbCfg.profPin || "REMI2026"));
-
-    await fetchWithTimeout(base + "/rooms/" + room + "/hostAuth.json?auth=" + encodeURIComponent(token), {
+    const ra = await fetchWithTimeout(base + "/rooms/" + room + "/hostAuth.json?auth=" + encodeURIComponent(token), {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ uid: hostAuth.uid, pinHash: pinHash, updatedAt: Date.now() })
     }, 8000);
-
-    // Tenta retomar estado completo persistido anteriormente no Firebase (Condição 2!)
-    const res = await fetchWithTimeout(base + "/rooms/" + room + "/privateState.json?auth=" + encodeURIComponent(token), {}, 8000);
-    if (res.ok) {
-      const saved = await res.json();
-      if (saved && saved.version === 2 && saved.sala === room) {
-        normalizeState(saved);
-        if ((saved.status === "ACTIVE" || saved.status === "PAINTBALL") && saved.timer && saved.timer.remainingSec > 0) {
-          saved.timer.startedAt = Date.now();
-        }
-        state = saved;
-        resumedFromCloud = true;
-        saveLocal(state);
-        await publishPublicNow();
-        notifyListeners();
-        return true;
-      }
-    }
-    await persistPrivateNow();
-    await publishPublicNow();
-    return false;
+    if (!ra.ok) throw new Error("Falha ao reivindicar hostAuth (HTTP " + ra.status + ")");
+    return ra;
   }
 
-  async function persistPrivateNow() {
-    if (role !== "host" || !state || !fbCfg.dbUrl || !fbCfg.apiKey || privInFlight) return;
-    privInFlight = true;
+  async function recoverHostAuth(room, currentToken) {
+    try {
+      await claimHostAuthOnly(room, currentToken);
+      return currentToken;
+    } catch (e) {
+      hostAuth.idToken = "";
+      const freshTok = await ensureHostIdToken();
+      await claimHostAuthOnly(room, freshTok);
+      return freshTok;
+    }
+  }
+
+  async function claimHostAndResumeRoom(room) {
+    resumedFromCloud = false;
+    if (!fbCfg.dbUrl || !fbCfg.apiKey) return false;
+    hostSyncStatus = "syncing";
+    hostSyncErr = "";
+    notifyListeners();
     try {
       const token = await ensureHostIdToken();
-      const snapToSave = Object.assign({}, state);
-      snapToSave.logs = Array.isArray(state.logs) ? state.logs.slice(-100) : [];
-      if (snapToSave.status === "ACTIVE" || snapToSave.status === "PAINTBALL") {
-        snapToSave.timer = Object.assign({}, state.timer, {
-          remainingSec: calcRemaining(state, Date.now()),
-          startedAt: Date.now()
-        });
+      const base = trimSlash(fbCfg.dbUrl);
+      await claimHostAuthOnly(room, token);
+
+      // Tenta retomar estado persistido na nuvem apenas se o professor ainda não interagiu após abrir/trocar a sala
+      const res = await fetchWithTimeout(base + "/rooms/" + room + "/privateState.json?auth=" + encodeURIComponent(token), { cache: "no-store" }, 8000);
+      if (res.ok) {
+        const saved = await res.json();
+        if (saved && saved.version === 2 && saved.sala === room && !hostUserMutated) {
+          normalizeState(saved);
+          if ((saved.status === "ACTIVE" || saved.status === "PAINTBALL") && saved.timer && saved.timer.remainingSec > 0) {
+            saved.timer.startedAt = Date.now();
+          }
+          state = saved;
+          resumedFromCloud = true;
+          saveLocal(state);
+          await publishPublicNow(true);
+          notifyListeners();
+          return true;
+        }
       }
-      await fetchWithTimeout(trimSlash(fbCfg.dbUrl) + "/rooms/" + state.sala + "/privateState.json?auth=" + encodeURIComponent(token), {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(snapToSave)
-      }, 8000);
-      hostDirtyPrivate = false;
+      await persistPrivateNow(true);
+      await publishPublicNow(true);
+      return false;
     } catch (e) {
+      hostSyncStatus = "error";
+      hostSyncErr = String((e && e.message) || "Erro na conexão do Telão");
+      notifyListeners();
+      throw e;
+    }
+  }
+
+  async function persistPrivateNow(skipWaitReady) {
+    if (role !== "host" || !state || !fbCfg.dbUrl || !fbCfg.apiKey) return false;
+    if (!skipWaitReady && hostReadyPromise) {
+      await hostReadyPromise.catch(function () {});
+    }
+    if (privInFlight) return false;
+    privInFlight = true;
+    try {
+      const base = trimSlash(fbCfg.dbUrl);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const token = await ensureHostIdToken();
+        const snapToSave = Object.assign({}, state);
+        snapToSave.logs = Array.isArray(state.logs) ? state.logs.slice(-100) : [];
+        if (snapToSave.status === "ACTIVE" || snapToSave.status === "PAINTBALL") {
+          snapToSave.timer = Object.assign({}, state.timer, {
+            remainingSec: calcRemaining(state, Date.now()),
+            startedAt: Date.now()
+          });
+        }
+        const r = await fetchWithTimeout(base + "/rooms/" + state.sala + "/privateState.json?auth=" + encodeURIComponent(token), {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(snapToSave)
+        }, 8000);
+        if (r.ok) {
+          hostDirtyPrivate = false;
+          return true;
+        }
+        if ((r.status === 401 || r.status === 403) && attempt === 0) {
+          await recoverHostAuth(state.sala, token);
+          continue;
+        }
+        break;
+      }
+      return false;
+    } catch (e) {
+      return false;
     } finally {
       privInFlight = false;
     }
   }
 
-  async function publishPublicNow() {
-    if (role !== "host" || !state || !fbCfg.dbUrl || !fbCfg.apiKey) return;
+  async function publishPublicNow(skipWaitReady) {
+    if (role !== "host" || !state || !fbCfg.dbUrl || !fbCfg.apiKey) return false;
+    if (!skipWaitReady && hostReadyPromise) {
+      await hostReadyPromise.catch(function () {});
+    }
     if (pubInFlight) {
       pubQueued = true;
-      return;
+      return false;
     }
     pubInFlight = true;
+    if (hostRetryTimer) {
+      clearTimeout(hostRetryTimer);
+      hostRetryTimer = null;
+    }
+    hostSyncStatus = "syncing";
+    hostSyncErr = "";
+    notifyListeners();
+
+    const backoffs = [400, 1000];
+    let ok = false;
+    let lastErr = "";
     try {
-      const token = await ensureHostIdToken();
-      const pub = buildPublicBase(state, Date.now());
-      pub.updatedAt = Date.now();
-      await fetchWithTimeout(trimSlash(fbCfg.dbUrl) + "/rooms/" + state.sala + "/public.json?auth=" + encodeURIComponent(token), {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(pub)
-      }, 8000);
-    } catch (e) {
+      const base = trimSlash(fbCfg.dbUrl);
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const token = await ensureHostIdToken();
+          const pub = buildPublicBase(state, Date.now());
+          pub.updatedAt = Date.now();
+          const r = await fetchWithTimeout(base + "/rooms/" + state.sala + "/public.json?auth=" + encodeURIComponent(token), {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(pub)
+          }, 8000);
+          if (r.ok) {
+            ok = true;
+            break;
+          }
+          lastErr = "HTTP " + r.status;
+          if ((r.status === 401 || r.status === 403) && attempt < 2) {
+            await recoverHostAuth(state.sala, token);
+          }
+        } catch (err) {
+          lastErr = String((err && err.message) || "Erro de rede");
+        }
+        if (attempt < 2) await sleepMs(backoffs[attempt]);
+      }
+
+      if (ok) {
+        hostSyncStatus = "synced";
+        hostSyncErr = "";
+        hostLastSyncAt = Date.now();
+      } else {
+        hostSyncStatus = "error";
+        hostSyncErr = "Falha de rede (" + (lastErr || "timeout") + ") — tentando reenviar...";
+        hostRetryTimer = setTimeout(function () {
+          hostRetryTimer = null;
+          publishPublicNow(true);
+        }, 2500);
+      }
+      notifyListeners();
+      return ok;
     } finally {
       pubInFlight = false;
       if (pubQueued) {
         pubQueued = false;
-        publishPublicNow();
+        publishPublicNow(skipWaitReady);
       }
     }
   }
@@ -1195,10 +1316,14 @@ const OverpassNet = (function () {
     if (role !== "host" || !state || !fbCfg.dbUrl || !fbCfg.apiKey || pollingInbox) return;
     pollingInbox = true;
     try {
-      if (hostReadyPromise) await hostReadyPromise;
-      const token = await ensureHostIdToken();
+      if (hostReadyPromise) await hostReadyPromise.catch(function () {});
+      let token = await ensureHostIdToken();
       const base = trimSlash(fbCfg.dbUrl);
-      const r = await fetchWithTimeout(base + "/rooms/" + currentRoom + "/inbox.json?auth=" + encodeURIComponent(token), {}, 8000);
+      let r = await fetchWithTimeout(base + "/rooms/" + currentRoom + "/inbox.json?auth=" + encodeURIComponent(token), { cache: "no-store" }, 8000);
+      if (r.status === 401 || r.status === 403) {
+        token = await recoverHostAuth(currentRoom, token);
+        r = await fetchWithTimeout(base + "/rooms/" + currentRoom + "/inbox.json?auth=" + encodeURIComponent(token), { cache: "no-store" }, 8000);
+      }
       if (!r.ok) return;
       const inbox = await r.json();
       if (!inbox || typeof inbox !== "object") return;
@@ -1265,6 +1390,13 @@ const OverpassNet = (function () {
     role = "host";
     currentRoom = cleanRoom(room);
     state = loadLocal(currentRoom);
+    hostUserMutated = false;
+    hostSyncStatus = (fbCfg.dbUrl && fbCfg.apiKey) ? "syncing" : "idle";
+    hostSyncErr = "";
+    if (hostRetryTimer) { clearTimeout(hostRetryTimer); hostRetryTimer = null; }
+    if (sseReconnectTimer) { clearTimeout(sseReconnectTimer); sseReconnectTimer = null; }
+    if (clientSse) { try { clientSse.close(); } catch (e) {} clientSse = null; }
+    if (clientPollTimer) { clearInterval(clientPollTimer); clientPollTimer = null; }
     if (onUpdate && listeners.indexOf(onUpdate) === -1) listeners.push(onUpdate);
 
     if (bc) {
@@ -1341,17 +1473,38 @@ const OverpassNet = (function () {
   function makeRemoteSig(pub) {
     if (!pub) return "";
     const f0 = (pub.feed && pub.feed[0]) ? pub.feed[0].t : 0;
-    return [pub.updatedAt || 0, pub.status, pub.episodio, pub.totalPlayers || 0, !!pub.climax, pub.projectedQuestionId || "", f0].join("|");
+    const chaosEnd = pub.chaos ? pub.chaos.endsAt : 0;
+    const rulesSig = pub.rules ? [
+      pub.rules.tasksPerSab,
+      pub.rules.tasksPerStudentGoal,
+      pub.rules.sabCooldownSec,
+      pub.rules.maxSabCharges,
+      pub.rules.detAttempts
+    ].join(":") : "";
+    return [
+      pub.cmdSeq || 0,
+      pub.updatedAt || 0,
+      pub.status,
+      pub.episodio,
+      pub.totalPlayers || 0,
+      !!pub.climax,
+      chaosEnd,
+      rulesSig,
+      pub.projectedQuestionId || "",
+      f0
+    ].join("|");
   }
 
   function startClientRemoteSync() {
     if (clientSse) { try { clientSse.close(); } catch (e) {} clientSse = null; }
     if (clientPollTimer) { clearInterval(clientPollTimer); clientPollTimer = null; }
+    if (sseReconnectTimer) { clearTimeout(sseReconnectTimer); sseReconnectTimer = null; }
     clientPullNowFn = null;
     lastRemoteSig = "";
     if (!fbCfg.dbUrl) return;
 
-    const url = trimSlash(fbCfg.dbUrl) + "/rooms/" + currentRoom + "/public.json";
+    const roomNow = currentRoom;
+    const url = trimSlash(fbCfg.dbUrl) + "/rooms/" + roomNow + "/public.json";
     const applyRemote = function (pub) {
       if (!pub || !pub.sala) return;
       const sig = makeRemoteSig(pub);
@@ -1362,14 +1515,17 @@ const OverpassNet = (function () {
     };
 
     const pullOnce = function () {
-      fetchWithTimeout(url, {}, 7000)
+      fetchWithTimeout(url, { cache: "no-store" }, 7000)
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(applyRemote)
         .catch(function () {});
     };
     clientPullNowFn = pullOnce;
 
-    if (typeof EventSource !== "undefined") {
+    function connectSse() {
+      if (role !== "client" || !fbCfg.dbUrl || currentRoom !== roomNow) return;
+      if (typeof EventSource === "undefined") return;
+      if (clientSse) { try { clientSse.close(); } catch (e) {} clientSse = null; }
       try {
         clientSse = new EventSource(url);
         clientSse.addEventListener("put", function (ev) {
@@ -1382,11 +1538,21 @@ const OverpassNet = (function () {
             }
           } catch (e) {}
         });
+        clientSse.onerror = function () {
+          if (clientSse) { try { clientSse.close(); } catch (e) {} clientSse = null; }
+          if (!sseReconnectTimer && role === "client" && fbCfg.dbUrl && currentRoom === roomNow) {
+            sseReconnectTimer = setTimeout(function () {
+              sseReconnectTimer = null;
+              connectSse();
+            }, 4000);
+          }
+        };
       } catch (e) {}
     }
 
+    connectSse();
     pullOnce();
-    clientPollTimer = setInterval(pullOnce, 2800);
+    clientPollTimer = setInterval(pullOnce, 1500);
   }
 
   function initClient(room, alunoId, onUpdate) {
@@ -1423,6 +1589,7 @@ const OverpassNet = (function () {
       if (!state || state.sala !== currentRoom) state = loadLocal(currentRoom);
       const res = applyActionOnState(state, action);
       const critical = action.type === "HOST_CMD" || action.type === "AUTO_BALANCE";
+      if (critical) hostUserMutated = true;
       scheduleHostBroadcast(critical);
       const snap = decorateForViewer(buildPublicBase(state, Date.now()), myId);
       if (cb) cb(res, snap);
@@ -1627,6 +1794,7 @@ const OverpassNet = (function () {
     getConfig: function () { return Object.assign({}, fbCfg); },
     setFirebaseUrl: setFirebaseUrl,
     getFirebaseUrl: function () { return fbCfg.dbUrl; },
+    getSyncStatus: function () { return { status: hostSyncStatus, err: hostSyncErr, lastSyncAt: hostLastSyncAt }; },
     syncSheetsReport: syncSheetsReport,
     pullQuestionsFromSheets: pullQuestionsFromSheets,
     testSchoolNetwork: testSchoolNetwork,

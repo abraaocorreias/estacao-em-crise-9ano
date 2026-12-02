@@ -181,8 +181,8 @@
       <div class="tut-grid">
         <div class="tut-card">
           <span class="tut-num">1</span>
-          <strong style="font-size:14px;">Conclua Tasks (60–120s)</strong>
-          <span style="font-size:12.5px; color:var(--ink-muted);">Resolva questões, Travas Binárias e minigames 3D para levar a Estabilidade da sua equipe a 100%.</span>
+          <strong style="font-size:14px;">Resolva no Caderno com Calma</strong>
+          <span style="font-size:12.5px; color:var(--ink-muted);">Leia a questão (3,5s de preparo antes das opções abrirem), resolva no caderno e confirme no 3D ou botão!</span>
         </div>
         <div class="tut-card">
           <span class="tut-num" style="background:var(--magenta); color:#fff;">2</span>
@@ -223,8 +223,14 @@
         currentQ: null,
         currentBinary: null,
         taskCounter: 0,
+        epAnsweredCount: 0,
         specialTurn: 0,
         taskStartedAt: 0,
+        readUnlockAt: 0,
+        readGateTimerId: null,
+        unmount3dTimerId: null,
+        usedHintForQ: false,
+        lastChaosEndsAt: 0,
         prevSabCharges: 0,
         prevDebuffUntil: 0,
         currentOrder: [0, 1, 2, 3],
@@ -409,15 +415,24 @@
         if (statusOrEpChanged) {
           if (stApp.pendingKeyFn) { window.removeEventListener("keydown", stApp.pendingKeyFn); stApp.pendingKeyFn = null; }
           if (stApp.cooldownTimerId) { clearInterval(stApp.cooldownTimerId); stApp.cooldownTimerId = null; }
+          if (stApp.readGateTimerId) { clearInterval(stApp.readGateTimerId); stApp.readGateTimerId = null; }
+          if (stApp.unmount3dTimerId) { clearTimeout(stApp.unmount3dTimerId); stApp.unmount3dTimerId = null; }
           stApp.answeredQ = false;
           stApp.cooldownUntil = 0;
+          stApp.readUnlockAt = 0;
+          stApp.usedHintForQ = false;
           stApp.currentQ = null;
           stApp.currentBinary = null;
           if (prevEp !== snap.episodio) {
             stApp.answeredIds = {};
             stApp.taskCounter = 0;
+            stApp.epAnsweredCount = 0;
             stApp.specialTurn = 0;
           }
+        }
+        if (snap.chaos && snap.chaos.endsAt > snap.now && snap.chaos.endsAt !== stApp.lastChaosEndsAt) {
+          stApp.lastChaosEndsAt = snap.chaos.endsAt;
+          AlunoSFX.play("crate");
         }
 
         // Auto-cura: se o Telão reiniciou/resetou ou perdeu JOIN_LOBBY inicial, reenvia JOIN_LOBBY
@@ -547,7 +562,7 @@
           : "";
 
         const reminderHtml = `<div class="reminder-bar">
-          <span><strong>Lembrete:</strong> Conclua Tasks (60–120s) · 2 Tasks = 1 Sabotagem · 1 tentativa Detetive por caso.</span>
+          <span><strong>Lembrete:</strong> Leia com calma e resolva no caderno · 2 Tasks = 1 Sabotagem · 1 tentativa Detetive por caso.</span>
           <button type="button" id="btnReopenTut" class="btn btn-sm">${tutSeen ? "Ver regras" : "Briefing (30s)"}</button>
         </div>`;
 
@@ -717,31 +732,42 @@
 
       function renderForensicAlert(snap) {
         const zone = document.getElementById("forensicBannerZone");
+        const parts = [];
+        if (snap.chaos && snap.chaos.endsAt > snap.now) {
+          const leftC = Math.max(1, Math.ceil((snap.chaos.endsAt - snap.now) / 1000));
+          parts.push(`<div class="chaos-alert-banner">
+            <span>⚡ <strong>SOBRECARGA DE EMERGÊNCIA ATIVA!</strong> Todas as Tasks valem <strong>2× PONTOS</strong>!</span>
+            <span class="badge badge-gold tabular" id="chaosLeftTxt">${leftC}s</span>
+          </div>`);
+        }
         const c = snap.myClanCase;
         const me = snap.me || {};
+        let canBindForensic = false;
         if (c && snap.status === "ACTIVE") {
           const alreadyTried = Array.isArray(c.triedIds) && c.triedIds.indexOf(me.id) !== -1;
           const detCd = me.detCooldownLeft || 0;
           const blocked = alreadyTried || detCd > 0 || (c.attemptsLeft || 0) <= 0;
+          canBindForensic = !blocked;
           const btnTxt = detCd > 0
             ? ("Aguarde " + detCd + "s")
             : (alreadyTried ? "Tentativa usada" : "🕵️ RESOLVER QUESTÃO-DETETIVE (" + c.attemptsLeft + " tent.)");
-          zone.innerHTML = `<div class="forensic-alert-card" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+          parts.push(`<div class="forensic-alert-card" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
             <div>
               <strong style="color:var(--danger);">🚨 SABOTAGEM NA SUA EQUIPE!</strong>
               <span style="margin-left:6px;">Alvo: <strong>${esc(c.victimName)}</strong> · ${esc(c.partialClue)} (${c.expiresInSec}s restantes)</span>
             </div>
             <button type="button" id="btnOpenForensic" class="btn btn-gold btn-sm" ${blocked ? "disabled" : ""}>${btnTxt}</button>
-          </div>`;
+          </div>`);
+        }
+        zone.innerHTML = parts.join("");
+        if (canBindForensic) {
           const btnOpen = document.getElementById("btnOpenForensic");
-          if (btnOpen && !blocked) {
+          if (btnOpen) {
             btnOpen.onclick = function () {
               AlunoSFX.play("bodyReport");
               openForensicModal(snap.episodio, c);
             };
           }
-        } else {
-          zone.innerHTML = "";
         }
       }
 
@@ -812,6 +838,8 @@
           if (Date.now() < stApp.cooldownUntil) return;
           if (stApp.pendingKeyFn) { window.removeEventListener("keydown", stApp.pendingKeyFn); stApp.pendingKeyFn = null; }
           if (stApp.cooldownTimerId) { clearInterval(stApp.cooldownTimerId); stApp.cooldownTimerId = null; }
+          if (stApp.unmount3dTimerId) { clearTimeout(stApp.unmount3dTimerId); stApp.unmount3dTimerId = null; }
+          Overpass3D.unmount();
           if (stApp.snap && stApp.snap.status === "ACTIVE") pickNextTask(stApp.snap);
         };
         const btn = document.getElementById("btnNextTask");
@@ -860,12 +888,16 @@
 
       function pickNextTask(snap) {
         if (stApp.cooldownTimerId) { clearInterval(stApp.cooldownTimerId); stApp.cooldownTimerId = null; }
+        if (stApp.readGateTimerId) { clearInterval(stApp.readGateTimerId); stApp.readGateTimerId = null; }
+        if (stApp.unmount3dTimerId) { clearTimeout(stApp.unmount3dTimerId); stApp.unmount3dTimerId = null; }
         stApp.cooldownUntil = 0;
+        stApp.readUnlockAt = 0;
+        stApp.usedHintForQ = false;
         stApp.taskCounter = (stApp.taskCounter || 0) + 1;
         stApp.taskStartedAt = Date.now();
         stApp.nebulaAppliedForQ = null;
 
-        // Ciclo equilibrado (60–120s): 2 Questões + 1 Task Especial alternando Trava Binária / 3D
+        // Ciclo equilibrado: 2 Questões + 1 Task Especial alternando Trava Binária / 3D
         if (stApp.taskCounter % 3 === 0) {
           stApp.specialTurn = (stApp.specialTurn || 0) + 1;
           const locks = (OVERPASS_BANK.travasBinarias || []).filter(function (b) { return Number(b.episodio) === Number(snap.episodio); });
@@ -887,9 +919,16 @@
           pool = list.filter(function (q) { return !stApp.answeredIds[q.id]; });
           if (!pool.length) { stApp.answeredIds = {}; pool = list; }
         }
-        stApp.currentQ = pool[Math.floor(Math.random() * pool.length)];
+        // Rampa progressiva: 3 primeiras = nível 1, 4–7 = até nível 2, 8+ = libera nível 3 (Desafio)
+        const cnt = stApp.epAnsweredCount || 0;
+        const maxDif = cnt < 3 ? 1 : (cnt < 7 ? 2 : 3);
+        const tierPool = pool.filter(function (q) { return (Number(q.dificuldade) || 1) <= maxDif; });
+        const chosenPool = tierPool.length ? tierPool : pool;
+
+        stApp.currentQ = chosenPool[Math.floor(Math.random() * chosenPool.length)];
         stApp.answeredQ = false;
         stApp.currentOrder = [0, 1, 2, 3];
+        stApp.readUnlockAt = Date.now() + (stApp.profile.modoAee ? 2000 : 3500);
         renderTaskStage(snap);
       }
 
@@ -977,14 +1016,22 @@
       function renderTaskStage(snap) {
         const q = stApp.currentQ;
         if (!q) return;
+        if (stApp.readGateTimerId) { clearInterval(stApp.readGateTimerId); stApp.readGateTimerId = null; }
         const stage = document.getElementById("mainStage");
         const letters = ["A", "B", "C", "D"];
         const optColors = ["#00F0FF", "#FF2A85", "#39FF88", "#FFB800"];
         const myClan = snap.clans && snap.me && snap.clans[snap.me.cla];
-        const showHint = !!(stApp.profile.modoAee || (myClan && myClan.pistaBoostUntil > snap.now));
+        const showHint = !!(stApp.profile.modoAee || stApp.usedHintForQ || (myClan && myClan.pistaBoostUntil > snap.now));
         const mode3d = OVERPASS_3D_MODES[snap.episodio] || OVERPASS_3D_MODES[1];
         const is3D = stApp.use3D && !stApp.profile.modoAee;
         const rules = snap.rules || { tasksPerSab: 2 };
+        const dif = Number(q.dificuldade) || 1;
+        const difLabel = dif === 3 ? "★★★ Desafio (+40 pts)" : (dif === 2 ? "★★ Padrão" : "★ Aquecimento");
+        const difColor = dif === 3 ? "var(--gold)" : (dif === 2 ? "var(--cyan)" : "var(--green)");
+
+        const gateMs = stApp.profile.modoAee ? 2000 : 3500;
+        const remGateMs = Math.max(0, (stApp.readUnlockAt || 0) - Date.now());
+        const isLocked = remGateMs > 0;
 
         if (snap.me && snap.me.debuff && snap.now < snap.me.debuff.until && snap.me.debuff.kind === "NEBLINA" && !stApp.profile.modoAee && stApp.nebulaAppliedForQ !== q.id) {
           stApp.nebulaAppliedForQ = q.id;
@@ -993,31 +1040,46 @@
 
         const sabAlert = buildSabotageAlertHtml(snap);
         const svgHtml = q.svgTipo ? `<div class="svg-diagram-box">${renderMathSvg(q.svgTipo, q.svgDados)}</div>` : "";
-        const hintSlot = `<div id="liveHintSlot">${showHint ? `<div class="feedback-box" style="border-left-color:var(--gold); font-size:13px;"><strong>Pista da Equipe:</strong> ${esc(q.dica)}</div>` : ""}</div>`;
+        const hintBtnHtml = (!showHint && !stApp.answeredQ)
+          ? `<button type="button" id="btnSelfHint" class="btn btn-sm" style="border-color:var(--gold); color:var(--gold);">💡 Ver Dica (-20 pts)</button>`
+          : "";
+        const hintSlot = `<div id="liveHintSlot">${showHint ? `<div class="feedback-box" style="border-left-color:var(--gold); font-size:13px;"><strong>Pista:</strong> ${esc(q.dica)}</div>` : ""}</div>`;
+        const readGateHtml = isLocked
+          ? `<div id="readGateBanner" class="read-gate-bar">
+              <div style="display:flex; justify-content:space-between; align-items:center;">
+                <span id="readGateTxt">📖 Leia o enunciado e calcule no caderno... opções liberam em ${Math.ceil(remGateMs / 1000)}s</span>
+                <span class="tabular" id="readGateSec">${(remGateMs / 1000).toFixed(1)}s</span>
+              </div>
+              <div class="read-gate-track"><div id="readGateFill" class="read-gate-fill" style="width:${Math.max(0, Math.min(100, Math.round((1 - remGateMs / gateMs) * 100)))}%;"></div></div>
+            </div>`
+          : "";
 
         if (is3D) {
           stage.innerHTML = `
             ${sabAlert}
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
-              <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
                 <span class="badge badge-gold">TASK 3D · ${esc(mode3d.nome)}</span>
                 <span class="badge badge-cyan">${esc(q.topico)}</span>
                 <span class="badge badge-violet">${esc(q.descritor)}</span>
+                <span class="diff-badge" style="color:${difColor};">${difLabel}</span>
               </div>
+              ${hintBtnHtml}
             </div>
             <div class="question-stem" style="font-size:16px;">${esc(q.enunciado)}</div>
             ${svgHtml}
             ${hintSlot}
+            ${readGateHtml}
             <div class="arena-3d-wrap">
               <canvas id="game3dCanvas" class="arena-3d-canvas" width="760" height="400"></canvas>
               <div class="keys-strip">
-                <span><strong style="color:var(--cyan);">TECLADO:</strong> ${esc(mode3d.controles)}</span>
+                <span><strong style="color:var(--cyan);">CONTROLES:</strong> ${esc(mode3d.controles)}</span>
                 <span style="color:var(--gold); font-weight:700;">${rules.tasksPerSab || 2} Tasks = 1 Sabotagem</span>
               </div>
             </div>
-            <div class="alt-legend-grid" id="optsLegend">
+            <div class="alt-legend-grid ${isLocked ? "opts-veiled" : ""}" id="optsLegend">
               ${stApp.currentOrder.map(function (origIdx, pos) {
-                return `<button type="button" class="alt-legend-pill" data-orig="${origIdx}" style="border-left:4px solid ${optColors[pos]}; cursor:pointer; text-align:left; color:var(--ink);">
+                return `<button type="button" class="alt-legend-pill" data-orig="${origIdx}" ${isLocked ? "disabled" : ""} style="border-left:4px solid ${optColors[pos]}; cursor:pointer; text-align:left; color:var(--ink);">
                   <span style="font-weight:900; color:${optColors[pos]}; min-width:18px;">${letters[pos]}</span>
                   <span>${esc(q.alternativas[origIdx])}</span>
                 </button>`;
@@ -1026,40 +1088,98 @@
             <div id="qFeedback"></div>
           `;
           stage.querySelectorAll("#optsLegend .alt-legend-pill").forEach(function (b) {
-            b.onclick = function () { submitTaskAnswer(Number(b.getAttribute("data-orig")), 0); };
+            b.onclick = function () {
+              if (Date.now() < stApp.readUnlockAt) return;
+              submitTaskAnswer(Number(b.getAttribute("data-orig")), 0);
+            };
           });
           Overpass3D.mount(document.getElementById("game3dCanvas"), snap.episodio, q, stApp.currentOrder, stApp.profile, {
+            readLocked: isLocked,
             onAnswer: function (origIdx, posIdx, extraEnergy) { submitTaskAnswer(origIdx, extraEnergy); }
           });
         } else {
           Overpass3D.unmount();
           stage.innerHTML = `
             ${sabAlert}
-            <div style="display:flex; gap:6px; flex-wrap:wrap;">
-              <span class="badge badge-cyan">${esc(q.topico)}</span>
-              <span class="badge badge-violet">${esc(q.descritor)}</span>
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+              <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                <span class="badge badge-cyan">${esc(q.topico)}</span>
+                <span class="badge badge-violet">${esc(q.descritor)}</span>
+                <span class="diff-badge" style="color:${difColor};">${difLabel}</span>
+              </div>
+              ${hintBtnHtml}
             </div>
             <div class="question-stem">${esc(q.enunciado)}</div>
             ${svgHtml}
             ${hintSlot}
-            <div class="options-grid" id="optsGrid">
+            ${readGateHtml}
+            <div class="options-grid ${isLocked ? "opts-veiled" : ""}" id="optsGrid">
               ${stApp.currentOrder.map(function (origIdx, pos) {
-                return `<button type="button" class="opt-btn" data-orig="${origIdx}"><span class="opt-letter">${letters[pos]}</span><span>${esc(q.alternativas[origIdx])}</span></button>`;
+                return `<button type="button" class="opt-btn" data-orig="${origIdx}" ${isLocked ? "disabled" : ""}><span class="opt-letter">${letters[pos]}</span><span>${esc(q.alternativas[origIdx])}</span></button>`;
               }).join("")}
             </div>
             <div id="qFeedback"></div>
           `;
           stage.querySelectorAll(".opt-btn").forEach(function (b) {
-            b.onclick = function () { submitTaskAnswer(Number(b.getAttribute("data-orig")), 0); };
+            b.onclick = function () {
+              if (Date.now() < stApp.readUnlockAt) return;
+              submitTaskAnswer(Number(b.getAttribute("data-orig")), 0);
+            };
           });
+        }
+
+        const btnHint = document.getElementById("btnSelfHint");
+        if (btnHint) {
+          btnHint.onclick = function () {
+            stApp.usedHintForQ = true;
+            btnHint.disabled = true;
+            btnHint.textContent = "💡 Dica exibida (-20 pts)";
+            const liveSlot = document.getElementById("liveHintSlot");
+            if (liveSlot) {
+              liveSlot.innerHTML = `<div class="feedback-box" style="border-left-color:var(--gold); font-size:13px;"><strong>Dica:</strong> ${esc(q.dica)}</div>`;
+            }
+            AlunoSFX.play("taskOk");
+          };
+        }
+
+        if (isLocked) {
+          stApp.readGateTimerId = setInterval(function () {
+            const rem = Math.max(0, stApp.readUnlockAt - Date.now());
+            const fill = document.getElementById("readGateFill");
+            const txt = document.getElementById("readGateTxt");
+            const sec = document.getElementById("readGateSec");
+            if (rem <= 0) {
+              clearInterval(stApp.readGateTimerId);
+              stApp.readGateTimerId = null;
+              const ban = document.getElementById("readGateBanner");
+              if (ban && ban.parentNode) ban.parentNode.removeChild(ban);
+              const box = document.getElementById("optsLegend") || document.getElementById("optsGrid");
+              if (box) box.classList.remove("opts-veiled");
+              document.querySelectorAll("#optsLegend .alt-legend-pill, #optsGrid .opt-btn").forEach(function (el) {
+                if (!stApp.answeredQ) el.disabled = false;
+              });
+              Overpass3D.setReadLocked(false);
+            } else {
+              if (fill) fill.style.width = Math.max(0, Math.min(100, Math.round((1 - rem / gateMs) * 100))) + "%";
+              if (txt) txt.textContent = "📖 Leia o enunciado e calcule no caderno... opções liberam em " + Math.ceil(rem / 1000) + "s";
+              if (sec) sec.textContent = (rem / 1000).toFixed(1) + "s";
+            }
+          }, 150);
         }
       }
 
       function submitTaskAnswer(origIdx, extraEnergy) {
-        if (stApp.answeredQ || !stApp.currentQ) return;
+        if (stApp.answeredQ || !stApp.currentQ || Date.now() < stApp.readUnlockAt) return;
         const q = stApp.currentQ;
         stApp.answeredQ = true;
-        Overpass3D.unmount();
+        stApp.epAnsweredCount = (stApp.epAnsweredCount || 0) + 1;
+        if (stApp.readGateTimerId) { clearInterval(stApp.readGateTimerId); stApp.readGateTimerId = null; }
+        if (stApp.unmount3dTimerId) { clearTimeout(stApp.unmount3dTimerId); stApp.unmount3dTimerId = null; }
+        stApp.unmount3dTimerId = setTimeout(function () {
+          stApp.unmount3dTimerId = null;
+          Overpass3D.unmount();
+        }, 650);
+
         const ok = origIdx === Number(q.correta);
         const tempoMs = Date.now() - (stApp.taskStartedAt || Date.now());
         if (ok) {
@@ -1079,10 +1199,14 @@
           else if (idx === origIdx && !ok) el.classList.add("opt-wrong");
         });
 
+        const bh = document.getElementById("btnSelfHint");
+        if (bh) bh.disabled = true;
+
         const targetQId = q.id;
+        const expBase = Math.max(60, 100 + (Number(q.dificuldade) === 3 ? 40 : 0) - (stApp.usedHintForQ ? 20 : 0));
         showInstantTaskFeedback(
           ok,
-          ok ? "TASK CONCLUÍDA (+100 pts)!" : ("FALHA NA TASK (Correta: " + esc(q.alternativas[q.correta]) + "):"),
+          ok ? ("TASK CONCLUÍDA (+" + expBase + " pts)!") : ("FALHA NA TASK (Correta: " + esc(q.alternativas[q.correta]) + "):"),
           q.explicacao
         );
 
@@ -1093,6 +1217,8 @@
           profile: compactProfile(),
           questaoId: q.id,
           descritor: q.descritor,
+          dificuldade: Number(q.dificuldade) || 1,
+          usedHint: !!stApp.usedHintForQ,
           bonusPitagoras: !!q.bonusPitagoras,
           bonusEnergia: extraEnergy || 0,
           tempoMs: tempoMs,
@@ -1164,7 +1290,7 @@
         stApp.use3D = !stApp.use3D;
         this.textContent = stApp.use3D ? "3D: ON" : "3D: OFF";
         this.classList.toggle("btn-primary", stApp.use3D);
-        if (stApp.snap && stApp.snap.status === "ACTIVE" && stApp.currentQ && !stApp.currentBinary) {
+        if (stApp.snap && stApp.snap.status === "ACTIVE" && stApp.currentQ && !stApp.currentBinary && !stApp.answeredQ) {
           renderTaskStage(stApp.snap);
         }
       };
@@ -1174,6 +1300,9 @@
         this.textContent = m ? "SFX: OFF" : "SFX: ON";
       };
       document.getElementById("btnLeave").onclick = function () {
+        if (stApp.readGateTimerId) { clearInterval(stApp.readGateTimerId); stApp.readGateTimerId = null; }
+        if (stApp.cooldownTimerId) { clearInterval(stApp.cooldownTimerId); stApp.cooldownTimerId = null; }
+        if (stApp.unmount3dTimerId) { clearTimeout(stApp.unmount3dTimerId); stApp.unmount3dTimerId = null; }
         Overpass3D.unmount(); Paintball3D.unmount();
         document.getElementById("screenGame").style.display = "none";
         document.getElementById("screenEntry").style.display = "flex";
@@ -1186,6 +1315,11 @@
         if (stApp.snap && (stApp.snap.status === "ACTIVE" || stApp.snap.status === "PAINTBALL")) {
           stApp.snap.remainingSec = Math.max(0, (stApp.snap.remainingSec || 0) - 1);
           document.getElementById("hudTimer").textContent = fmt(stApp.snap.remainingSec);
+          const chaosEl = document.getElementById("chaosLeftTxt");
+          if (chaosEl && stApp.snap.chaos) {
+            const leftC = Math.max(0, Math.ceil((stApp.snap.chaos.endsAt - Date.now()) / 1000));
+            chaosEl.textContent = leftC + "s";
+          }
           const debEl = document.getElementById("debuffLeftTxt");
           if (debEl && stApp.snap.me && stApp.snap.me.debuff) {
             const left = Math.max(0, Math.ceil((stApp.snap.me.debuff.until - Date.now()) / 1000));
