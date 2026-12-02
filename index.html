@@ -12,12 +12,15 @@
   <div class="aluno-shell">
     <!-- PASSO 1: IDENTIFICAÇÃO & CUSTOMIZAÇÃO 3D (ENTRA DIRETO NO LOBBY DE EQUIPES) -->
     <section id="screenEntry" class="panel login-wrap">
-      <div>
-        <div class="hero-kicker">OPERAÇÃO OVERPASS // ESTAÇÃO REMI-IX → ENSINO MÉDIO</div>
-        <h1 style="font-size:27px; margin-top:4px;">Identificação do Tripulante</h1>
-        <p style="color:var(--ink-muted); margin:6px 0 0;">
-          Personalize seu operador e entre no <strong>Lobby da Estação</strong> para escolher sua equipe de forma equilibrada.
-        </p>
+      <div class="entry-hero-row">
+        <div>
+          <div class="hero-kicker">OPERAÇÃO OVERPASS // ESTAÇÃO REMI-IX → ENSINO MÉDIO</div>
+          <h1 style="font-size:27px; margin-top:4px;">Identificação do Tripulante</h1>
+          <p style="color:var(--ink-muted); margin:6px 0 0;">
+            Personalize seu operador e entre no <strong>Lobby da Estação</strong> para escolher sua equipe de forma equilibrada.
+          </p>
+        </div>
+        <div id="entryPreview" class="operator-preview-card" aria-live="polite"></div>
       </div>
 
       <div style="display:grid; grid-template-columns: 1.4fr 1fr; gap:14px;">
@@ -78,6 +81,13 @@
         </button>
       </div>
       <div id="entryErr" style="font-size:13px; color:var(--danger); min-height:18px;"></div>
+      <div id="reclaimPrompt" style="display:none; padding:12px; border:1px solid var(--gold); border-radius:10px; background:rgba(255,184,0,0.08); margin-top:4px;">
+        <div id="reclaimPromptTxt" style="font-size:13px; font-weight:700; color:var(--ink); margin-bottom:8px;"></div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" id="btnReclaimYes" class="btn btn-primary btn-sm">Sim, retomar</button>
+          <button type="button" id="btnReclaimNo" class="btn btn-sm">Não, sou outra pessoa</button>
+        </div>
+      </div>
     </section>
 
     <!-- PASSO 2: JOGO ATIVO (LOBBY DE EQUIPES -> TASKS / AMONG US -> PAINTBALL BÔNUS) -->
@@ -91,6 +101,7 @@
               <span class="badge badge-cyan" id="hudRoomEp">9A · EP 1</span>
               <span class="badge" id="hudTeamBadge">Equipe</span>
               <span class="badge" id="hudNetBadge" style="font-size:10px;">Local</span>
+              <span class="streak-pill" id="hudComboBadge" style="display:none;">🔥 Combo ×2</span>
             </div>
           </div>
         </div>
@@ -123,6 +134,10 @@
       </header>
 
       <div class="mission-strip" id="missionStrip"></div>
+      <div id="offlineNetWarn" style="display:none; padding:8px 12px; border-radius:10px; border:1px solid var(--danger); background:rgba(255,64,96,0.12); color:var(--danger); font-size:12.5px; font-weight:700; align-items:center; gap:8px;">
+        <span style="width:8px; height:8px; border-radius:50%; background:var(--danger); flex-shrink:0;"></span>
+        <span>Sem conexão: aguarde voltar antes de responder</span>
+      </div>
       <div id="forensicBannerZone"></div>
 
       <div id="gameBodyGrid" class="aluno-grid">
@@ -145,6 +160,12 @@
               <button type="button" id="btnSupShield" class="btn btn-green btn-sm" disabled>Escudo Grupo (80)</button>
               <button type="button" id="btnSupHint" class="btn btn-primary btn-sm" disabled>Pista Grupo (70)</button>
             </div>
+            <div id="supActionMsg" style="font-size:11.5px; color:var(--gold); margin-top:6px; min-height:14px;"></div>
+          </div>
+
+          <div id="badgesPanel" class="panel" style="padding:12px 14px; display:none;">
+            <div style="font-size:11.5px; font-weight:800; color:var(--gold); margin-bottom:7px;">CONQUISTAS DA MISSÃO</div>
+            <div id="badgesTray" class="badge-tray"></div>
           </div>
 
           <div class="panel" style="padding:14px;">
@@ -233,8 +254,15 @@
         lastChaosEndsAt: 0,
         prevSabCharges: 0,
         prevDebuffUntil: 0,
+        prevGhostUntil: 0,
+        lastTargetId: null,
+        isResurrectionTask: false,
         currentOrder: [0, 1, 2, 3],
         answeredQ: false,
+        submittingAnswer: false,
+        submittingSab: false,
+        submittingSup: false,
+        clockOffsetMs: 0,
         answeredIds: {},
         cooldownUntil: 0,
         cooldownTimerId: null,
@@ -251,6 +279,36 @@
       function fmt(sec) {
         const s = Math.max(0, Math.floor(sec || 0));
         return String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
+      }
+      function shuffledOrder() {
+        const arr = [0, 1, 2, 3];
+        for (let i = arr.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          const tmp = arr[i]; arr[i] = arr[j]; arr[j] = tmp;
+        }
+        return arr;
+      }
+      function hostNow() {
+        return Date.now() + (stApp.clockOffsetMs || 0);
+      }
+      function renderEntryPreview() {
+        const box = document.getElementById("entryPreview");
+        if (!box) return;
+        const nome = (document.getElementById("inpNome").value || "").trim() || "Novo Tripulante";
+        const clsInfo = OVERPASS_CLASSES[stApp.classe] || OVERPASS_CLASSES.STRIKER;
+        const visorObj = (OVERPASS_AVATAR_CUSTOM.visors || []).find(function (v) { return v.id === stApp.custom.visor; }) || { nome: "Ciano", cor: "#00F0FF" };
+        const hatObj = (OVERPASS_AVATAR_CUSTOM.hats || []).find(function (h) { return h.id === stApp.custom.hat; }) || { nome: "Visor Cyber" };
+        box.innerHTML = `
+          <div style="width:52px; height:52px; flex-shrink:0;">${getClassAvatarSvg(stApp.classe, 52)}</div>
+          <div style="min-width:0;">
+            <div style="font-size:10px; font-weight:800; letter-spacing:0.08em; color:var(--ink-muted);">PRÉVIA DO OPERADOR</div>
+            <div style="font-weight:800; font-size:14.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(nome)}</div>
+            <div style="font-size:11.5px; color:${clsInfo.cor}; font-weight:700;">${esc(clsInfo.nome)} · ${esc(stApp.sala)}</div>
+            <div style="font-size:11px; color:var(--ink-muted); margin-top:2px;">
+              <span class="operator-visor-dot" style="background:${visorObj.cor};"></span>${esc(visorObj.nome)} · ${esc(hatObj.nome)}
+            </div>
+          </div>
+        `;
       }
 
       function initEntry() {
@@ -271,6 +329,7 @@
             document.querySelectorAll("#roomPills .room-pill").forEach(function (x) { x.classList.remove("active"); });
             b.classList.add("active");
             stApp.sala = b.getAttribute("data-sala");
+            renderEntryPreview();
           };
         });
 
@@ -288,6 +347,7 @@
             clsBox.querySelectorAll(".pick-card").forEach(function (x) { x.classList.remove("selected"); });
             b.classList.add("selected");
             stApp.classe = b.getAttribute("data-cls");
+            renderEntryPreview();
           };
         });
 
@@ -299,6 +359,7 @@
           b.onclick = function () {
             vBox.querySelectorAll(".swatch-btn").forEach(function (x) { x.classList.remove("active"); });
             b.classList.add("active"); stApp.custom.visor = b.getAttribute("data-v");
+            renderEntryPreview();
           };
         });
 
@@ -310,6 +371,7 @@
           b.onclick = function () {
             hBox.querySelectorAll(".mini-pill").forEach(function (x) { x.classList.remove("active"); });
             b.classList.add("active"); stApp.custom.hat = b.getAttribute("data-h");
+            renderEntryPreview();
           };
         });
 
@@ -321,26 +383,18 @@
           b.onclick = function () {
             tBox.querySelectorAll(".mini-pill").forEach(function (x) { x.classList.remove("active"); });
             b.classList.add("active"); stApp.custom.trail = b.getAttribute("data-t");
+            renderEntryPreview();
           };
         });
 
+        document.getElementById("inpNome").oninput = renderEntryPreview;
+        renderEntryPreview();
         document.getElementById("btnJoinLobby").onclick = enterLobby;
       }
 
-      function enterLobby() {
-        const nome = document.getElementById("inpNome").value.trim();
-        if (nome.length < 2) {
-          document.getElementById("entryErr").textContent = "Informe seu nome (mínimo 2 letras).";
-          return;
-        }
-        let prevId = null;
-        try {
-          const old = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
-          if (old && old.alunoId) prevId = old.alunoId;
-        } catch (e) {}
-
+      function finishEnterLobby(alunoId, nome, reclaimTargetId) {
         stApp.profile = {
-          alunoId: prevId || ("OP_" + Math.random().toString(36).slice(2, 9).toUpperCase()),
+          alunoId: alunoId,
           nome: nome,
           sala: stApp.sala,
           classe: stApp.classe,
@@ -349,27 +403,108 @@
         };
         localStorage.setItem(STORAGE_KEY, JSON.stringify(stApp.profile));
         document.documentElement.setAttribute("data-focus-aee", stApp.profile.modoAee ? "true" : "false");
+        const btn3d = document.getElementById("btnToggle3D");
+        if (btn3d) {
+          if (stApp.profile.modoAee) {
+            btn3d.disabled = true;
+            btn3d.textContent = "3D: OFF (AEE)";
+            btn3d.classList.remove("btn-primary");
+          } else {
+            btn3d.disabled = false;
+            btn3d.textContent = stApp.use3D ? "3D: ON" : "3D: OFF";
+            btn3d.classList.toggle("btn-primary", stApp.use3D);
+          }
+        }
 
         AlunoSFX.play("taskOk");
         document.getElementById("screenEntry").style.display = "none";
         document.getElementById("screenGame").style.display = "flex";
+        stApp.lastRejoinAt = reclaimTargetId ? (Date.now() + 4000) : Date.now();
 
         OverpassNet.initClient(stApp.profile.sala, stApp.profile.alunoId, onSnapshot);
-        OverpassNet.dispatch({
-          type: "JOIN_LOBBY",
-          alunoId: stApp.profile.alunoId,
-          nome: stApp.profile.nome,
-          classe: stApp.profile.classe,
-          custom: stApp.profile.custom,
-          modoAee: stApp.profile.modoAee
-        }, function (res) {
-          if (res && res.authMismatch) rotateClientIdAndRejoin();
-        });
+        if (reclaimTargetId) {
+          OverpassNet.dispatch({
+            type: "RECLAIM_PLAYER",
+            alunoId: stApp.profile.alunoId,
+            targetId: reclaimTargetId,
+            nome: stApp.profile.nome,
+            classe: stApp.profile.classe,
+            custom: stApp.profile.custom,
+            modoAee: stApp.profile.modoAee
+          }, function (res) {
+            if (res && res.authMismatch) { rotateClientIdAndRejoin(); return; }
+            if (res && !res.ok && res.erro) {
+              document.getElementById("screenGame").style.display = "none";
+              document.getElementById("screenEntry").style.display = "flex";
+              document.getElementById("entryErr").textContent = res.erro;
+            }
+          });
+        } else {
+          OverpassNet.dispatch({
+            type: "JOIN_LOBBY",
+            alunoId: stApp.profile.alunoId,
+            nome: stApp.profile.nome,
+            classe: stApp.profile.classe,
+            custom: stApp.profile.custom,
+            modoAee: stApp.profile.modoAee
+          }, function (res) {
+            if (res && res.authMismatch) rotateClientIdAndRejoin();
+            else if (res && res.duplicateName) {
+              document.getElementById("screenGame").style.display = "none";
+              document.getElementById("screenEntry").style.display = "flex";
+              document.getElementById("entryErr").textContent = res.erro || "Já existe esse nome na sala.";
+            }
+          });
+        }
         try {
           if (!localStorage.getItem(TUT_SEEN_KEY)) {
             document.getElementById("modalTutorial").style.display = "flex";
           }
         } catch (e) {}
+      }
+
+      function enterLobby() {
+        const nome = document.getElementById("inpNome").value.trim();
+        const errEl = document.getElementById("entryErr");
+        const recBox = document.getElementById("reclaimPrompt");
+        const btnJoin = document.getElementById("btnJoinLobby");
+        if (recBox) recBox.style.display = "none";
+        if (nome.length < 2) {
+          errEl.textContent = "Informe seu nome (mínimo 2 letras).";
+          return;
+        }
+        errEl.textContent = "";
+        let prevId = null;
+        try {
+          const old = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
+          if (old && old.alunoId) prevId = old.alunoId;
+        } catch (e) {}
+
+        const genId = function () { return "OP_" + Math.random().toString(36).slice(2, 9).toUpperCase(); };
+        if (btnJoin) btnJoin.disabled = true;
+        OverpassNet.findPlayerByName(stApp.sala, nome, prevId).then(function (match) {
+          if (btnJoin) btnJoin.disabled = false;
+          if (!match) {
+            finishEnterLobby(prevId || genId(), nome, null);
+            return;
+          }
+          const clanNome = (OVERPASS_CLANS[match.cla] && OVERPASS_CLANS[match.cla].nome) || match.cla || "";
+          document.getElementById("reclaimPromptTxt").textContent =
+            "Já existe " + match.n + " na sala (Equipe " + clanNome + " · " + (match.pts || 0) + " pts). É você?";
+          recBox.style.display = "block";
+          document.getElementById("btnReclaimYes").onclick = function () {
+            recBox.style.display = "none";
+            finishEnterLobby(genId(), nome, match.id);
+          };
+          document.getElementById("btnReclaimNo").onclick = function () {
+            recBox.style.display = "none";
+            errEl.textContent = "Use outro nome (ex.: adicione seu sobrenome) para entrar.";
+            document.getElementById("inpNome").focus();
+          };
+        }).catch(function () {
+          if (btnJoin) btnJoin.disabled = false;
+          finishEnterLobby(prevId || genId(), nome, null);
+        });
       }
 
       function compactProfile() {
@@ -384,16 +519,29 @@
 
       function rotateClientIdAndRejoin() {
         if (!stApp.profile) return;
+        const oldId = stApp.profile.alunoId;
         stApp.profile.alunoId = "OP_" + Math.random().toString(36).slice(2, 9).toUpperCase();
         try { localStorage.setItem(STORAGE_KEY, JSON.stringify(stApp.profile)); } catch (e) {}
         OverpassNet.initClient(stApp.profile.sala, stApp.profile.alunoId, onSnapshot);
         OverpassNet.dispatch({
-          type: "JOIN_LOBBY",
+          type: "RECLAIM_PLAYER",
           alunoId: stApp.profile.alunoId,
+          targetId: oldId,
           nome: stApp.profile.nome,
           classe: stApp.profile.classe,
           custom: stApp.profile.custom,
           modoAee: stApp.profile.modoAee
+        }, function (res) {
+          if (res && !res.ok && !res.activeLock) {
+            OverpassNet.dispatch({
+              type: "JOIN_LOBBY",
+              alunoId: stApp.profile.alunoId,
+              nome: stApp.profile.nome,
+              classe: stApp.profile.classe,
+              custom: stApp.profile.custom,
+              modoAee: stApp.profile.modoAee
+            });
+          }
         });
       }
 
@@ -404,13 +552,16 @@
       document.getElementById("btnCloseTut").onclick = closeTutorialModal;
 
       function onSnapshot(snap) {
-        if (!snap) return;
+        if (!snap || !stApp.profile) return;
         const prevStatus = stApp.lastStatus;
         const prevEp = stApp.lastEp;
         const statusOrEpChanged = prevStatus !== snap.status || prevEp !== snap.episodio;
         stApp.snap = snap;
         stApp.lastStatus = snap.status;
         stApp.lastEp = snap.episodio;
+        if (snap.status !== "PAUSED_BOARD" && snap.now) {
+          stApp.clockOffsetMs = snap.now - Date.now();
+        }
 
         if (statusOrEpChanged) {
           if (stApp.pendingKeyFn) { window.removeEventListener("keydown", stApp.pendingKeyFn); stApp.pendingKeyFn = null; }
@@ -418,21 +569,60 @@
           if (stApp.readGateTimerId) { clearInterval(stApp.readGateTimerId); stApp.readGateTimerId = null; }
           if (stApp.unmount3dTimerId) { clearTimeout(stApp.unmount3dTimerId); stApp.unmount3dTimerId = null; }
           stApp.answeredQ = false;
+          stApp.submittingAnswer = false;
+          stApp.submittingSab = false;
           stApp.cooldownUntil = 0;
           stApp.readUnlockAt = 0;
           stApp.usedHintForQ = false;
           stApp.currentQ = null;
           stApp.currentBinary = null;
-          if (prevEp !== snap.episodio) {
+          stApp.isResurrectionTask = false;
+          if (snap.status !== "ACTIVE") {
+            const mf = document.getElementById("modalForensic");
+            if (mf) mf.style.display = "none";
+          }
+          if (prevEp !== snap.episodio || (snap.status === "LOBBY" && prevStatus && prevStatus !== "LOBBY")) {
             stApp.answeredIds = {};
             stApp.taskCounter = 0;
             stApp.epAnsweredCount = 0;
             stApp.specialTurn = 0;
           }
+          if (prevStatus === "PAUSED_BOARD" && snap.status === "ACTIVE") {
+            if (snap.chaos && snap.chaos.endsAt > snap.now && stApp.lastChaosEndsAt) {
+              stApp.lastChaosEndsAt = snap.chaos.endsAt;
+            }
+            if (snap.me) {
+              if (snap.me.debuff && snap.me.debuff.until > snap.now && stApp.prevDebuffUntil) {
+                stApp.prevDebuffUntil = snap.me.debuff.until;
+              }
+              if (snap.me.ghostUntil && snap.me.ghostUntil > snap.now && stApp.prevGhostUntil) {
+                stApp.prevGhostUntil = snap.me.ghostUntil;
+              }
+            }
+          }
         }
         if (snap.chaos && snap.chaos.endsAt > snap.now && snap.chaos.endsAt !== stApp.lastChaosEndsAt) {
           stApp.lastChaosEndsAt = snap.chaos.endsAt;
           AlunoSFX.play("crate");
+        }
+
+        if (stApp.profile && snap.reclaimRejects && snap.reclaimRejects[stApp.profile.alunoId]) {
+          Overpass3D.unmount(); Paintball3D.unmount(); stApp.paintActive = false;
+          document.getElementById("screenGame").style.display = "none";
+          document.getElementById("screenEntry").style.display = "flex";
+          document.getElementById("entryErr").textContent = snap.reclaimRejects[stApp.profile.alunoId].erro || "Esse nome está em uso agora. Se é você em outro aparelho, peça ao professor para liberar.";
+          return;
+        }
+
+        if (stApp.profile && snap.supersededIds && snap.supersededIds[stApp.profile.alunoId]) {
+          Overpass3D.unmount(); Paintball3D.unmount(); stApp.paintActive = false;
+          const stg = document.getElementById("mainStage");
+          if (stg) {
+            stg.innerHTML = `<div class="feedback-box err" style="margin:12px 0;">
+              <strong>⚠️ Sessão transferida:</strong> Esta conta foi retomada em outro dispositivo/aba. Recarregue apenas se precisar entrar novamente.
+            </div>`;
+          }
+          return;
         }
 
         // Auto-cura: se o Telão reiniciou/resetou ou perdeu JOIN_LOBBY inicial, reenvia JOIN_LOBBY
@@ -452,6 +642,9 @@
             });
           }
         }
+        if (snap.status === "LOBBY" || prevEp !== snap.episodio || (snap.me && (snap.me.sabUsed || 0) === 0)) {
+          stApp.lastTargetId = null;
+        }
         if (snap.me) {
           stApp.profile.cla = snap.me.cla;
           if ((snap.me.sabCharges || 0) > stApp.prevSabCharges) {
@@ -464,6 +657,19 @@
             if (snap.status === "ACTIVE" && !stApp.answeredQ) {
               if (stApp.currentBinary) renderBinaryTaskStage(snap);
               else if (stApp.currentQ) renderTaskStage(snap);
+            }
+          }
+          if (snap.me.ghostUntil && snap.me.ghostUntil > snap.now && snap.me.ghostUntil !== stApp.prevGhostUntil) {
+            stApp.prevGhostUntil = snap.me.ghostUntil;
+            AlunoSFX.play("sabotaged");
+            if (snap.status === "ACTIVE" && !snap.me.ressurTried && stApp.answeredQ) {
+              startResurrectionTask(snap);
+            }
+          } else if (stApp.prevGhostUntil && (!snap.me.ghostUntil || snap.me.ghostUntil <= snap.now)) {
+            stApp.prevGhostUntil = 0;
+            if (stApp.isResurrectionTask && !stApp.answeredQ && snap.status === "ACTIVE") {
+              stApp.isResurrectionTask = false;
+              pickNextTask(snap);
             }
           }
         }
@@ -480,6 +686,8 @@
           if (!stApp.paintActive) {
             stApp.paintActive = true;
             renderPaintballStage(snap);
+          } else {
+            Paintball3D.syncPlayers(snap.publicPlayers, stApp.profile && stApp.profile.alunoId);
           }
         } else if (snap.status === "ACTIVE") {
           Paintball3D.unmount(); stApp.paintActive = false;
@@ -498,6 +706,61 @@
         }
       }
 
+      const MSG_SEND_FAIL = "Não foi possível enviar. Verifique a conexão e tente de novo.";
+      function isClientOffline() {
+        return !!(OverpassNet.getFirebaseUrl() && OverpassNet.getClientConnState && OverpassNet.getClientConnState() === "offline");
+      }
+      function syncInteractionLocks() {
+        const offline = isClientOffline();
+        const readLocked = Date.now() < (stApp.readUnlockAt || 0);
+        const lockOpts = offline || stApp.answeredQ || stApp.submittingAnswer || readLocked;
+        document.querySelectorAll("#optsGrid .opt-btn, #optsLegend .alt-legend-pill").forEach(function (el) {
+          if (el.tagName === "BUTTON") {
+            el.disabled = lockOpts;
+            el.title = (offline && !stApp.answeredQ) ? "Sem conexão" : "";
+          }
+        });
+        if (typeof Overpass3D !== "undefined" && Overpass3D.setReadLocked) {
+          Overpass3D.setReadLocked(lockOpts);
+        }
+        const btnBin = document.getElementById("btnSubmitBin");
+        const inpBin = document.getElementById("inpBinCode");
+        if (btnBin) {
+          const binLocked = offline || stApp.answeredQ || stApp.submittingAnswer;
+          btnBin.disabled = binLocked;
+          if (inpBin) inpBin.disabled = binLocked;
+          if (!stApp.answeredQ) {
+            btnBin.textContent = offline ? "Sem conexão" : (stApp.submittingAnswer ? "Enviando…" : "DESTRAVAR SETOR →");
+          }
+        }
+        const btnSab = document.getElementById("btnUseSabotage");
+        if (btnSab && stApp.snap && stApp.snap.me) {
+          const cd = stApp.snap.me.sabCooldownLeft || 0;
+          const modoSeguro = !!(stApp.snap.rules && stApp.snap.rules.modoSeguro);
+          const selEl = document.getElementById("selSabTargetId");
+          const hasTarget = !!(selEl && selEl.value);
+          const actionLabel = modoSeguro ? "⚡ SABOTAR RIVAL" : "🗡️ ABATER EM SEGREDO";
+          if (offline) {
+            btnSab.disabled = true;
+            btnSab.textContent = "Sem conexão";
+          } else if (stApp.submittingSab) {
+            btnSab.disabled = true;
+            btnSab.textContent = "Enviando…";
+          } else {
+            btnSab.disabled = cd > 0 || !hasTarget;
+            btnSab.textContent = cd > 0 ? ("Recarga (" + cd + "s)") : actionLabel;
+          }
+        }
+        const bSh = document.getElementById("btnSupShield");
+        const bHi = document.getElementById("btnSupHint");
+        if (bSh && bHi && stApp.snap) {
+          const engNow = (stApp.snap.me && stApp.snap.me.eng) || 0;
+          const actNow = stApp.snap.status === "ACTIVE";
+          bSh.disabled = offline || stApp.submittingSup || !(actNow && engNow >= 80);
+          bHi.disabled = offline || stApp.submittingSup || !(actNow && engNow >= 70);
+        }
+      }
+
       function renderTopHud(snap) {
         const me = snap.me || { cla: "VORTICE", pts: 0, sabProgress: 0, sabCharges: 0 };
         const rules = snap.rules || { tasksPerSab: 2, maxSabCharges: 2 };
@@ -509,12 +772,48 @@
         tb.textContent = "Equipe " + cInfo.nome;
         tb.style.borderColor = cInfo.cor;
         tb.style.color = cInfo.cor;
-        const nb = document.getElementById("hudNetBadge");
-        if (nb) {
-          const online = !!OverpassNet.getFirebaseUrl();
-          nb.textContent = online ? "☁️ Online" : "⚠️ Offline Local";
-          nb.className = "badge " + (online ? "badge-green" : "badge-gold");
+        const cmbEl = document.getElementById("hudComboBadge");
+        if (cmbEl) {
+          const cmbVal = Number(me.cmb) || 0;
+          if (cmbVal >= 2 && snap.status === "ACTIVE") {
+            cmbEl.style.display = "inline-flex";
+            cmbEl.textContent = "🔥 Combo ×" + cmbVal;
+          } else {
+            cmbEl.style.display = "none";
+          }
         }
+        const nb = document.getElementById("hudNetBadge");
+        const offWarn = document.getElementById("offlineNetWarn");
+        if (nb) {
+          const hasFb = !!OverpassNet.getFirebaseUrl();
+          if (!hasFb) {
+            nb.textContent = "⚠️ Offline Local";
+            nb.className = "badge badge-gold";
+            nb.style.color = "";
+            nb.style.borderColor = "";
+            if (offWarn) offWarn.style.display = "none";
+          } else {
+            const cs = OverpassNet.getClientConnState ? OverpassNet.getClientConnState() : "online";
+            if (cs === "offline") {
+              nb.innerHTML = '<span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--danger);margin-right:5px;"></span>sem rede';
+              nb.className = "badge";
+              nb.style.color = "var(--danger)";
+              nb.style.borderColor = "var(--danger)";
+            } else if (cs === "reconnecting") {
+              nb.innerHTML = '<span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--gold);margin-right:5px;"></span>reconectando…';
+              nb.className = "badge badge-gold";
+              nb.style.color = "";
+              nb.style.borderColor = "";
+            } else {
+              nb.innerHTML = '<span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--green);margin-right:5px;"></span>online';
+              nb.className = "badge badge-green";
+              nb.style.color = "";
+              nb.style.borderColor = "";
+            }
+            if (offWarn) offWarn.style.display = (cs === "offline") ? "flex" : "none";
+          }
+        }
+        syncInteractionLocks();
 
         const myClan = (snap.clans && snap.clans[me.cla]) || { stability: 0, tasksDone: 0, tasksGoal: 18 };
         const pct = Math.min(100, Math.round(myClan.stability || 0));
@@ -523,15 +822,20 @@
         document.getElementById("hudTasksFill").style.width = pct + "%";
         document.getElementById("hudTimer").textContent = fmt(snap.remainingSec);
         document.getElementById("hudPts").textContent = me.pts || 0;
-        document.getElementById("hudSabBadge").textContent = me.sabCharges > 0
-          ? ("⚡ " + me.sabCharges + "/" + (rules.maxSabCharges || 2) + " SABOTAGEM")
-          : ((me.sabProgress || 0) + "/" + (rules.tasksPerSab || 2) + " Tasks");
+        const hudSabEl = document.getElementById("hudSabBadge");
+        if (rules.sabotagemLigada === false) {
+          hudSabEl.textContent = "📘 Modo Revisão";
+        } else {
+          hudSabEl.textContent = me.sabCharges > 0
+            ? ("⚡ " + me.sabCharges + "/" + (rules.maxSabCharges || 2) + " SABOTAGEM")
+            : ((me.sabProgress || 0) + "/" + (rules.tasksPerSab || 2) + " Tasks");
+        }
 
         const stLabels = {
           LOBBY: "Lobby Pré-Jogo — Escolha sua Equipe",
           ACTIVE: (snap.station && snap.station.threatName ? snap.station.threatName : "Estação em Crise"),
           PAINTBALL: "🎨 FASE BÔNUS RECREATIVA (SEM NOTA)",
-          PAUSED_BOARD: "REUNIÃO / PROJEÇÃO NO TELÃO",
+          PAUSED_BOARD: "⏸️ Partida pausada pelo professor",
           VICTORY: "ESTAÇÃO ESTABILIZADA!",
           DEFEAT: "TEMPO ESGOTADO!"
         };
@@ -561,8 +865,9 @@
           ? `<div class="campaign-pill">Campanha retomada: ${me.campPts || 0} pts acumulados · ${me.sabCharges || 0} poder(es) guardados</div>`
           : "";
 
+        const sabOffLobby = !!(snap.rules && snap.rules.sabotagemLigada === false);
         const reminderHtml = `<div class="reminder-bar">
-          <span><strong>Lembrete:</strong> Leia com calma e resolva no caderno · 2 Tasks = 1 Sabotagem · 1 tentativa Detetive por caso.</span>
+          <span><strong>Lembrete:</strong> ${sabOffLobby ? "Modo Revisão ativo — foco 100% nas Tasks matemáticas (sabotagem desligada)." : "Leia com calma e resolva no caderno · 2 Tasks = 1 Sabotagem · 1 tentativa Detetive por caso."}</span>
           <button type="button" id="btnReopenTut" class="btn btn-sm">${tutSeen ? "Ver regras" : "Briefing (30s)"}</button>
         </div>`;
 
@@ -578,15 +883,15 @@
             : '<span style="font-size:11.5px; color:var(--ink-muted);">Cabine aberta</span>';
 
           return `<div class="cabin-card ${isMine ? "mine" : ""} ${!canEnter ? "locked-cap" : ""}" style="border-top:4px solid ${info.cor};">
-            <div style="display:flex; justify-content:space-between; align-items:center;">
-              <div style="display:flex; align-items:center; gap:8px;">
-                ${getClanBadgeSvg(cid, 30)}
-                <div>
-                  <div style="font-weight:800; color:${info.cor};">${info.nome}</div>
-                  <div style="font-size:11px; color:var(--ink-muted);">${members.length} / ${cap} vagas</div>
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:6px; flex-wrap:wrap;">
+              <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+                ${getClanBadgeSvg(cid, 28)}
+                <div style="min-width:0;">
+                  <div style="font-weight:800; color:${info.cor}; line-height:1.2;">${info.nome}</div>
+                  <div style="font-size:10.5px; color:var(--ink-muted); line-height:1.3;">${esc(info.lema || "")} · ${members.length}/${cap}</div>
                 </div>
               </div>
-              ${isMine ? '<span class="badge badge-green">SUA EQUIPE</span>' : ""}
+              ${isMine ? '<span class="badge badge-green" style="white-space:nowrap; font-size:9.5px; padding:2px 6px;">SUA EQUIPE</span>' : ""}
             </div>
             <div class="roster-chips">${chips}</div>
             <button type="button" class="btn btn-sm btn-join-cabin ${isMine ? "" : "btn-primary"}" data-cla="${cid}" ${(isMine || !canEnter) ? "disabled" : ""}>
@@ -595,10 +900,12 @@
           </div>`;
         }).join("");
 
+        const lockedByRule = !!(snap.rules && snap.rules.travarEquipe && me.clanChosen);
+        const totalOnLobby = snap.totalPlayers || 0;
         stage.innerHTML = `
           <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:10px;">
             <div>
-              <div class="hero-kicker">LOBBY DA ESTAÇÃO ${esc(snap.sala)} · LIMITE ${cap} POR EQUIPE</div>
+              <div class="hero-kicker">LOBBY DA ESTAÇÃO ${esc(snap.sala)} · ${totalOnLobby} TRIPULANTE(S) · LIMITE ${cap} POR EQUIPE</div>
               <h2 style="font-size:23px; margin-top:4px;">Escolha sua Equipe antes da Missão Iniciar</h2>
               <p style="color:var(--ink-muted); margin:4px 0 0; font-size:13.5px;">
                 As cabines travam automaticamente em ⌈N/4⌉ integrantes para manter as 4 equipes equilibradas.
@@ -607,6 +914,7 @@
             ${campHtml}
           </div>
           ${reminderHtml}
+          <div id="lobbyClanMsg" style="font-size:12.5px; font-weight:700; color:var(--gold); min-height:18px; margin-top:6px;">${lockedByRule ? "🔒 Equipe confirmada — Só o professor pode mudar sua equipe." : ""}</div>
           <div class="lobby-cabins-grid">${cabinsHtml}</div>
         `;
 
@@ -619,6 +927,11 @@
 
         stage.querySelectorAll(".btn-join-cabin").forEach(function (btn) {
           btn.onclick = function () {
+            const msgEl = document.getElementById("lobbyClanMsg");
+            if (lockedByRule) {
+              if (msgEl) msgEl.textContent = "Só o professor pode mudar sua equipe.";
+              return;
+            }
             const targetCla = btn.getAttribute("data-cla");
             const prevTxt = btn.textContent;
             btn.disabled = true;
@@ -634,11 +947,12 @@
                 return;
               }
               if (res && res.ok) {
+                if (msgEl) msgEl.textContent = "";
                 AlunoSFX.play("taskOk");
               } else {
                 btn.disabled = false;
                 btn.textContent = prevTxt;
-                if (res && res.erro) alert(res.erro);
+                if (res && res.erro && msgEl) msgEl.textContent = res.erro;
               }
             });
           };
@@ -651,54 +965,143 @@
       function renderSideTactical(snap) {
         const me = snap.me || { eng: 30, sabProgress: 0, sabCharges: 0, sabCooldownLeft: 0 };
         const rules = snap.rules || { tasksPerSab: 2, maxSabCharges: 2, sabCooldownSec: 25 };
+        const maxAbates = Number(rules.maxAbatesPorPartida) || 3;
+        const modoSeguro = !!rules.modoSeguro;
+        const fantasmaAutoSec = Number(rules.fantasmaAutoSec) || 25;
+        const sabUsed = me.sabUsed || 0;
+        const lifeState = me.lifeState || ((me.ghostUntil && snap.now < me.ghostUntil) ? "fantasma" : ((me.immuneUntil && snap.now < me.immuneUntil) ? "imune" : "ativo"));
         const sabBox = document.getElementById("sabotageBox");
-        const rivals = Object.keys(OVERPASS_CLANS).filter(function (cid) { return cid !== me.cla; });
         const cd = me.sabCooldownLeft || 0;
-        const nextSabSig = snap.status + "|" + (me.sabCharges || 0) + "|" + (cd > 0 ? 1 : 0) + "|" + (me.sabProgress || 0);
+        const allPlayers = snap.publicPlayers || {};
+        const eligibleRivals = Object.keys(allPlayers)
+          .map(function (pid) { return allPlayers[pid]; })
+          .filter(function (cand) {
+            if (!cand || cand.id === me.id || cand.cla === me.cla) return false;
+            if (cand.lifeState === "fantasma" || (cand.ghostUntil && snap.now < cand.ghostUntil)) return false;
+            if (cand.lifeState === "imune" || (cand.immuneUntil && snap.now < cand.immuneUntil)) return false;
+            if (cand.debuff && snap.now < cand.debuff.until) return false;
+            if (stApp.lastTargetId && cand.id === stApp.lastTargetId) return false;
+            return true;
+          })
+          .sort(function (a, b) {
+            const cA = (OVERPASS_CLANS[a.cla] && OVERPASS_CLANS[a.cla].nome) || a.cla || "";
+            const cB = (OVERPASS_CLANS[b.cla] && OVERPASS_CLANS[b.cla].nome) || b.cla || "";
+            return cA.localeCompare(cB) || String(a.n || "").localeCompare(String(b.n || ""));
+          });
+        const eligSig = eligibleRivals.map(function (c) { return c.id; }).join(",");
+        const nextSabSig = snap.status + "|" + (me.sabCharges || 0) + "|" + sabUsed + "|" + lifeState + "|" + (modoSeguro ? 1 : 0) + "|" + (cd > 0 ? 1 : 0) + "|" + (me.sabProgress || 0) + "|" + eligSig;
         const editingSab = sabBox.contains(document.activeElement);
+        const actionLabel = modoSeguro ? "⚡ SABOTAR RIVAL" : "🗡️ ABATER EM SEGREDO";
+        const sabEnabled = rules.sabotagemLigada !== false;
 
-        if ((me.sabCharges || 0) > 0 && snap.status === "ACTIVE") {
-          if (editingSab && stApp.sabUiSig.indexOf("ACTIVE|" + (me.sabCharges || 0) + "|") === 0) {
-            const btnLive = document.getElementById("btnUseSabotage");
-            if (btnLive) {
-              btnLive.disabled = cd > 0;
-              btnLive.textContent = cd > 0 ? ("Recarga (" + cd + "s)") : "⚡ SABOTAR EM SEGREDO";
-            }
+        if (!sabEnabled) {
+          sabBox.style.display = "none";
+          sabBox.innerHTML = "";
+          stApp.sabUiSig = "SAB_OFF";
+        } else {
+          sabBox.style.display = "";
+        }
+
+        if (!sabEnabled) {
+          // Modo Revisão: painel de sabotagem oculto
+        } else if (sabUsed >= maxAbates && snap.status === "ACTIVE") {
+          stApp.sabUiSig = nextSabSig;
+          sabBox.innerHTML = `<div class="sabotage-ready-card" style="border-color:var(--line);">
+            <div style="font-size:11.5px; font-weight:900; color:var(--ink-muted);">LIMITE DE ABATES ATINGIDO (${sabUsed}/${maxAbates})</div>
+            <div style="font-size:12px; color:var(--ink-muted); margin-top:4px;">
+              Você já usou todos os seus ${maxAbates} abates desta partida. Continue resolvendo Tasks para ajudar sua equipe!
+            </div>
+          </div>`;
+        } else if (lifeState === "fantasma" && snap.status === "ACTIVE") {
+          stApp.sabUiSig = nextSabSig;
+          sabBox.innerHTML = `<div class="sabotage-ready-card" style="border-color:var(--magenta);">
+            <div style="font-size:11.5px; font-weight:900; color:var(--magenta);">👻 MODO FANTASMA ATIVO</div>
+            <div style="font-size:12px; color:var(--ink); margin-top:4px;">
+              Aguarde o retorno automático (${fantasmaAutoSec}s) para usar poderes · Usos: ${sabUsed}/${maxAbates}.
+            </div>
+          </div>`;
+        } else if ((me.sabCharges || 0) > 0 && snap.status === "ACTIVE") {
+          if (editingSab && stApp.sabUiSig.indexOf("ACTIVE|" + (me.sabCharges || 0) + "|" + sabUsed + "|" + lifeState + "|" + (modoSeguro ? 1 : 0) + "|") === 0 && stApp.sabUiSig.slice(-eligSig.length - 1) === "|" + eligSig) {
+            syncInteractionLocks();
           } else {
             stApp.sabUiSig = nextSabSig;
-            const prevTarget = (document.getElementById("selSabTargetCla") || {}).value;
+            const prevTargetId = (document.getElementById("selSabTargetId") || {}).value;
             const prevKind = (document.getElementById("selSabKind") || {}).value;
-            const opts = rivals.map(function (cid) {
-              return `<option value="${cid}">${"Equipe " + OVERPASS_CLANS[cid].nome}</option>`;
-            }).join("");
+            const opts = eligibleRivals.length
+              ? eligibleRivals.map(function (c) {
+                  const clanNome = (OVERPASS_CLANS[c.cla] && OVERPASS_CLANS[c.cla].nome) || c.cla;
+                  return `<option value="${esc(c.id)}">${esc(c.n)} · ${esc(clanNome)}</option>`;
+                }).join("")
+              : `<option value="" disabled selected>Nenhum rival elegível agora</option>`;
+            const kindHtml = modoSeguro
+              ? `<select id="selSabKind" class="input-neon" style="font-size:12.5px; padding:6px; margin-bottom:8px;">
+                   <option value="NEBLINA">Neblina Sensorial (embaralha opções · 20s)</option>
+                   <option value="DRENO">Dreno de Reator (-30% pts/estab. · 20s)</option>
+                 </select>`
+              : "";
+            const descTxt = modoSeguro
+              ? `Modo Seguro: escolha um rival pelo nome para interferência de 20s (${sabUsed}/${maxAbates} usados):`
+              : `Escolha um rival pelo nome (${sabUsed}/${maxAbates} abates · retorno auto ${fantasmaAutoSec}s):`;
+            const offNow = isClientOffline();
+            const sabDisabled = offNow || stApp.submittingSab || cd > 0 || !eligibleRivals.length;
+            const sabBtnLabel = offNow ? "Sem conexão" : (stApp.submittingSab ? "Enviando…" : (cd > 0 ? ("Recarga (" + cd + "s)") : actionLabel));
             sabBox.innerHTML = `<div class="sabotage-ready-card">
-              <div style="font-size:11.5px; font-weight:900; color:var(--magenta);">⚡ SABOTAGEM PRONTA (${me.sabCharges}/${rules.maxSabCharges})</div>
-              <p style="font-size:12px; color:var(--ink); margin:6px 0 8px;">
-                Escolha uma equipe rival para aplicar interferência de 20s (sem expulsar o colega):
-              </p>
-              <select id="selSabTargetCla" class="input-neon" style="font-size:12.5px; padding:6px; margin-bottom:6px;">${opts}</select>
-              <select id="selSabKind" class="input-neon" style="font-size:12.5px; padding:6px; margin-bottom:8px;">
-                <option value="NEBLINA">Neblina Sensorial (embaralha opções · 20s)</option>
-                <option value="DRENO">Dreno de Reator (-30% pts/estab. · 20s)</option>
-              </select>
-              <button type="button" id="btnUseSabotage" class="btn btn-magenta" style="width:100%;" ${cd > 0 ? "disabled" : ""}>
-                ${cd > 0 ? "Recarga (" + cd + "s)" : "⚡ SABOTAR EM SEGREDO"}
+              <div style="font-size:11.5px; font-weight:900; color:var(--magenta);">⚡ PODER PRONTO (${me.sabCharges}/${rules.maxSabCharges})</div>
+              <p style="font-size:12px; color:var(--ink); margin:6px 0 8px;">${descTxt}</p>
+              <select id="selSabTargetId" class="input-neon" style="font-size:12.5px; padding:6px; margin-bottom:6px;">${opts}</select>
+              ${kindHtml}
+              <button type="button" id="btnUseSabotage" class="btn btn-magenta" style="width:100%;" ${sabDisabled ? "disabled" : ""}>
+                ${sabBtnLabel}
               </button>
               <div id="sabActionMsg" style="font-size:11.5px; color:var(--gold); margin-top:6px;"></div>
             </div>`;
-            if (prevTarget && rivals.indexOf(prevTarget) !== -1) document.getElementById("selSabTargetCla").value = prevTarget;
-            if (prevKind) document.getElementById("selSabKind").value = prevKind;
+            if (prevTargetId && eligibleRivals.some(function (c) { return c.id === prevTargetId; })) {
+              document.getElementById("selSabTargetId").value = prevTargetId;
+            }
+            if (modoSeguro && prevKind && document.getElementById("selSabKind")) {
+              document.getElementById("selSabKind").value = prevKind;
+            }
             const btnSab = document.getElementById("btnUseSabotage");
             if (btnSab) {
               btnSab.onclick = function () {
-                const targetCla = document.getElementById("selSabTargetCla").value;
-                const sabKind = document.getElementById("selSabKind").value;
-                OverpassNet.dispatch({ type: "USE_SABOTAGE", alunoId: stApp.profile.alunoId, targetCla: targetCla, sabKind: sabKind, profile: compactProfile() }, function (res) {
-                  if (res && res.authMismatch) { rotateClientIdAndRejoin(); return; }
-                  if (res && res.ok) AlunoSFX.play("stealthKill");
-                  else if (res && res.erro && document.getElementById("sabActionMsg")) {
-                    document.getElementById("sabActionMsg").textContent = res.erro;
+                if (stApp.submittingSab || isClientOffline()) return;
+                const targetEl = document.getElementById("selSabTargetId");
+                const targetId = targetEl ? targetEl.value : "";
+                const targetObj = allPlayers[targetId] || null;
+                if (!targetId || !targetObj) return;
+                const kindEl = document.getElementById("selSabKind");
+                const sabKind = (modoSeguro && kindEl) ? kindEl.value : "FANTASMA";
+                stApp.submittingSab = true;
+                syncInteractionLocks();
+                const msgBefore = document.getElementById("sabActionMsg");
+                if (msgBefore) msgBefore.textContent = "";
+                OverpassNet.dispatch({
+                  type: "USE_SABOTAGE",
+                  alunoId: stApp.profile.alunoId,
+                  targetId: targetId,
+                  targetCla: targetObj.cla,
+                  sabKind: sabKind,
+                  profile: compactProfile()
+                }, function (res) {
+                  stApp.submittingSab = false;
+                  if (res && res.authMismatch) { rotateClientIdAndRejoin(); syncInteractionLocks(); return; }
+                  if (res && res.ok) {
+                    AlunoSFX.play("stealthKill");
+                    if (res.blockedByShield) {
+                      const msgEl = document.getElementById("sabActionMsg");
+                      if (msgEl) msgEl.textContent = "🛡️ Escudo da equipe rival neutralizou o ataque!";
+                    } else {
+                      stApp.lastTargetId = targetId;
+                      stApp.sabUiSig = "";
+                    }
+                  } else {
+                    const msgEl = document.getElementById("sabActionMsg");
+                    if (msgEl) {
+                      const isNetErr = !res || res.status === 0 || res.erro === "Falha de envio na rede.";
+                      msgEl.textContent = isNetErr ? MSG_SEND_FAIL : (res.erro || MSG_SEND_FAIL);
+                    }
                   }
+                  syncInteractionLocks();
                 });
               };
             }
@@ -708,8 +1111,8 @@
           sabBox.innerHTML = `
             <div style="font-size:12px; font-weight:800; color:var(--magenta); margin-bottom:4px;">SABOTAGEM TÁTICA (ESTAÇÃO EM CRISE)</div>
             <div style="font-size:12px; color:var(--ink-muted);">
-              Progresso cumulativo: <strong style="color:var(--ink);">${me.sabProgress || 0} / ${rules.tasksPerSab || 2} Tasks</strong>.<br>
-              Erros não zeram o progresso! Conclua ${rules.tasksPerSab || 2} Tasks para ganhar 1 Sabotagem (máx. ${rules.maxSabCharges || 2}).
+              Progresso cumulativo: <strong style="color:var(--ink);">${me.sabProgress || 0} / ${rules.tasksPerSab || 2} Tasks</strong> · Abates: <strong style="color:var(--ink);">${sabUsed}/${maxAbates}</strong>.<br>
+              Erros não zeram o progresso! Conclua ${rules.tasksPerSab || 2} Tasks para ganhar 1 poder (máx. ${rules.maxSabCharges || 2}).
             </div>
           `;
         }
@@ -719,10 +1122,46 @@
         document.getElementById("supEngFill").style.width = eng + "%";
         const bSh = document.getElementById("btnSupShield");
         const bHi = document.getElementById("btnSupHint");
-        bSh.disabled = !(snap.status === "ACTIVE" && eng >= 80);
-        bHi.disabled = !(snap.status === "ACTIVE" && eng >= 70);
-        bSh.onclick = function () { OverpassNet.dispatch({ type: "USE_SUPPORT", alunoId: stApp.profile.alunoId, kind: "ESCUDO", profile: compactProfile() }); AlunoSFX.play("crate"); };
-        bHi.onclick = function () { OverpassNet.dispatch({ type: "USE_SUPPORT", alunoId: stApp.profile.alunoId, kind: "PISTA", profile: compactProfile() }); AlunoSFX.play("taskOk"); };
+        const supOff = isClientOffline() || stApp.submittingSup;
+        bSh.disabled = supOff || !(snap.status === "ACTIVE" && eng >= 80);
+        bHi.disabled = supOff || !(snap.status === "ACTIVE" && eng >= 70);
+        function sendSupport(kind) {
+          if (stApp.submittingSup || isClientOffline()) return;
+          stApp.submittingSup = true;
+          syncInteractionLocks();
+          const msgEl = document.getElementById("supActionMsg");
+          if (msgEl) msgEl.textContent = "Enviando suporte…";
+          OverpassNet.dispatch({ type: "USE_SUPPORT", alunoId: stApp.profile.alunoId, kind: kind, profile: compactProfile() }, function (res) {
+            stApp.submittingSup = false;
+            if (res && res.authMismatch) { rotateClientIdAndRejoin(); syncInteractionLocks(); return; }
+            if (res && res.ok) {
+              AlunoSFX.play(kind === "ESCUDO" ? "crate" : "taskOk");
+              if (msgEl) msgEl.textContent = kind === "ESCUDO" ? "🛡️ Escudo ativado para sua equipe!" : "💡 Pista liberada para sua equipe!";
+            } else if (msgEl) {
+              const isNetErr = !res || res.status === 0 || res.erro === "Falha de envio na rede.";
+              msgEl.textContent = isNetErr ? MSG_SEND_FAIL : (res.erro || MSG_SEND_FAIL);
+            }
+            syncInteractionLocks();
+          });
+        }
+        bSh.onclick = function () { sendSupport("ESCUDO"); };
+        bHi.onclick = function () { sendSupport("PISTA"); };
+
+        const badgesPanel = document.getElementById("badgesPanel");
+        const badgesTray = document.getElementById("badgesTray");
+        const myBadges = Array.isArray(me.badges) ? me.badges : [];
+        if (badgesPanel && badgesTray) {
+          if (myBadges.length > 0) {
+            const cat = OverpassNet.BADGE_CATALOG || {};
+            badgesPanel.style.display = "block";
+            badgesTray.innerHTML = myBadges.map(function (bid) {
+              const meta = cat[bid] || { icone: "🏅", nome: bid, desc: "" };
+              return `<span class="medal-chip" title="${esc(meta.desc || meta.nome)}">${meta.icone} ${esc(meta.nome)}</span>`;
+            }).join("");
+          } else {
+            badgesPanel.style.display = "none";
+          }
+        }
 
         document.getElementById("sideFeed").innerHTML = (snap.feed || []).map(function (f) {
           const col = (f.cla && OVERPASS_CLANS[f.cla]) ? OVERPASS_CLANS[f.cla].cor : "var(--cyan)";
@@ -742,6 +1181,25 @@
         }
         const c = snap.myClanCase;
         const me = snap.me || {};
+        const imunidadeSec = Number((snap.rules && snap.rules.targetImmunitySec) || 75);
+        const bonusPts = Number((snap.rules && snap.rules.bonusRessurreicaoPts) || 50);
+        if (snap.status === "ACTIVE") {
+          if (me.ghostUntil && me.ghostUntil > snap.now) {
+            const leftG = Math.max(1, Math.ceil((me.ghostUntil - snap.now) / 1000));
+            const ressurBtnHtml = (!me.ressurTried && !stApp.isResurrectionTask)
+              ? `<button type="button" id="btnStartRessur" class="btn btn-gold btn-sm">✨ Questão de Ressurreição (+${bonusPts} pts)</button>`
+              : "";
+            parts.push(`<div class="sab-alert-banner" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+              <span>👻 <strong>MODO FANTASMA</strong> — Tasks normais valem <strong>×0,5</strong> pts! Retorno automático em <span class="badge badge-magenta tabular" id="ghostLeftTxt">${leftG}s</span> (ao voltar: ${imunidadeSec}s imune).</span>
+              ${ressurBtnHtml}
+            </div>`);
+          } else if (me.immuneUntil && me.immuneUntil > snap.now) {
+            const leftI = Math.max(1, Math.ceil((me.immuneUntil - snap.now) / 1000));
+            parts.push(`<div class="sab-alert-banner" style="border-color:var(--cyan);">
+              <span>🛡️ <strong>IMUNIDADE ATIVA</strong> — Você não pode ser alvo agora <span class="badge badge-cyan tabular" id="immuneLeftTxt">${leftI}s</span></span>
+            </div>`);
+          }
+        }
         let canBindForensic = false;
         if (c && snap.status === "ACTIVE") {
           const alreadyTried = Array.isArray(c.triedIds) && c.triedIds.indexOf(me.id) !== -1;
@@ -760,6 +1218,12 @@
           </div>`);
         }
         zone.innerHTML = parts.join("");
+        const btnRessur = document.getElementById("btnStartRessur");
+        if (btnRessur) {
+          btnRessur.onclick = function () {
+            if (stApp.snap && stApp.snap.status === "ACTIVE") startResurrectionTask(stApp.snap);
+          };
+        }
         if (canBindForensic) {
           const btnOpen = document.getElementById("btnOpenForensic");
           if (btnOpen) {
@@ -775,18 +1239,23 @@
         const pool = OVERPASS_BANK.questoes.filter(function (q) { return Number(q.episodio) === Number(ep); });
         const q = pool[Math.floor(Math.random() * pool.length)] || OVERPASS_BANK.questoes[0];
         const letters = ["A", "B", "C", "D"];
+        const fOrder = shuffledOrder();
         const body = document.getElementById("forensicQuestionBody");
+        const hideSaboteurModal = !!(stApp.snap && stApp.snap.rules && stApp.snap.rules.ocultarSabotadorTelao);
+        const forensicGoalTxt = hideSaboteurModal
+          ? "identificar a equipe sabotadora no Telão e punir o autor"
+          : "revelar no Telão quem foi o sabotador";
         body.innerHTML = `
           <div style="font-size:12.5px; color:var(--gold); font-weight:700; margin-bottom:8px;">
             ${caseInfo ? esc(caseInfo.partialClue) : ""} · Você tem 1 tentativa nesta investigação!
           </div>
-          <p style="color:var(--ink-muted); margin:0 0 10px;">Acerte para <strong>limpar o efeito no seu colega</strong> e <strong>revelar no Telão quem foi o sabotador</strong>!</p>
+          <p style="color:var(--ink-muted); margin:0 0 10px;">Acerte para <strong>limpar o efeito no seu colega</strong> e <strong>${forensicGoalTxt}</strong>!</p>
           <div class="question-stem">${esc(q.enunciado)}</div>
           ${q.svgTipo ? '<div class="svg-diagram-box" style="margin:10px 0;">' + renderMathSvg(q.svgTipo, q.svgDados) + '</div>' : ''}
           <div class="options-grid" style="margin-top:12px;">
-            ${q.alternativas.map(function (alt, idx) {
-              return `<button type="button" class="opt-btn btn-forensic-opt" data-idx="${idx}">
-                <span class="opt-letter">${letters[idx]}</span><span>${esc(alt)}</span>
+            ${fOrder.map(function (origIdx, pos) {
+              return `<button type="button" class="opt-btn btn-forensic-opt" data-idx="${origIdx}">
+                <span class="opt-letter">${letters[pos]}</span><span>${esc(q.alternativas[origIdx])}</span>
               </button>`;
             }).join("")}
           </div>
@@ -795,15 +1264,30 @@
         document.getElementById("modalForensic").style.display = "flex";
         body.querySelectorAll(".btn-forensic-opt").forEach(function (b) {
           b.onclick = function () {
+            const rBoxPre = document.getElementById("forensicRes");
+            if (isClientOffline()) {
+              if (rBoxPre) rBoxPre.innerHTML = '<div class="feedback-box err">' + esc(MSG_SEND_FAIL) + '</div>';
+              return;
+            }
             body.querySelectorAll(".btn-forensic-opt").forEach(function (x) { x.disabled = true; });
+            if (rBoxPre) rBoxPre.innerHTML = '<div style="font-size:12.5px; color:var(--ink-muted);">Enviando investigação…</div>';
             const ok = Number(b.getAttribute("data-idx")) === Number(q.correta);
             OverpassNet.dispatch({ type: "INVESTIGATE_CASE", alunoId: stApp.profile.alunoId, acertou: ok, profile: compactProfile() }, function (res) {
               if (res && res.authMismatch) { rotateClientIdAndRejoin(); return; }
               const rBox = document.getElementById("forensicRes");
               if (!rBox) return;
+              const isNetFail = !res || (!res.ok && (res.status === 0 || res.erro === "Falha de envio na rede."));
+              if (isNetFail) {
+                body.querySelectorAll(".btn-forensic-opt").forEach(function (x) { x.disabled = false; });
+                rBox.innerHTML = '<div class="feedback-box err">' + esc(MSG_SEND_FAIL) + '</div>';
+                return;
+              }
               if (res && res.revealed === true) {
                 AlunoSFX.play("detectiveWin");
-                rBox.innerHTML = `<div class="feedback-box ok"><strong>SABOTADOR DESMASCARADO: ${esc(res.authorLabel || "Rival")}!</strong> Penalidade aplicada e +${res.bonus || 160} pts para sua equipe!</div>`;
+                const unmaskHeading = res.authorHidden
+                  ? `INVESTIGAÇÃO CONCLUÍDA: ${esc(res.authorLabel || "Equipe rival")} punido!`
+                  : `SABOTADOR DESMASCARADO: ${esc(res.authorLabel || "Rival")}!`;
+                rBox.innerHTML = `<div class="feedback-box ok"><strong>${unmaskHeading}</strong> Penalidade aplicada e +${res.bonus || 160} pts para sua equipe!</div>`;
               } else if (res && res.revealed === false) {
                 AlunoSFX.play("thud");
                 rBox.innerHTML = `<div class="feedback-box err"><strong>Pista perdida!</strong> Resposta correta: ${esc(q.alternativas[q.correta])}. Cooldown de 30s para próxima investigação.</div>`;
@@ -845,6 +1329,7 @@
         const btn = document.getElementById("btnNextTask");
         if (btn) btn.onclick = nextNow;
         stApp.pendingKeyFn = function (e) {
+          if (typeof isModalOverlayOpen === "function" && isModalOverlayOpen()) return;
           if ((e.code === "Enter" || (e.code === "Space" && Date.now() - tAns > 450)) && Date.now() >= stApp.cooldownUntil) {
             e.preventDefault();
             nextNow();
@@ -886,12 +1371,133 @@
         setupNextTaskBinder(stApp.snap);
       }
 
+      function startResurrectionTask(snap) {
+        if (!snap || !snap.me || snap.status !== "ACTIVE") return;
+        if (stApp.cooldownTimerId) { clearInterval(stApp.cooldownTimerId); stApp.cooldownTimerId = null; }
+        if (stApp.readGateTimerId) { clearInterval(stApp.readGateTimerId); stApp.readGateTimerId = null; }
+        if (stApp.unmount3dTimerId) { clearTimeout(stApp.unmount3dTimerId); stApp.unmount3dTimerId = null; }
+        Overpass3D.unmount(); Paintball3D.unmount();
+        stApp.cooldownUntil = 0;
+        stApp.readUnlockAt = 0;
+        stApp.submittingAnswer = false;
+        stApp.usedHintForQ = false;
+        stApp.currentBinary = null;
+        stApp.isResurrectionTask = true;
+        stApp.taskStartedAt = Date.now();
+
+        const list = OVERPASS_BANK.questoes.filter(function (q) { return Number(q.episodio) === Number(snap.episodio); });
+        const easyList = list.filter(function (q) { const d = Number(q.dificuldade) || 1; return d === 1 || d === 2; });
+        const basePool = easyList.length ? easyList : list;
+        let pool = basePool.filter(function (q) { return !stApp.answeredIds[q.id]; });
+        if (!pool.length) pool = basePool;
+        const q = pool[Math.floor(Math.random() * pool.length)] || OVERPASS_BANK.questoes[0];
+        stApp.currentQ = q;
+        stApp.answeredQ = false;
+        stApp.currentOrder = shuffledOrder();
+
+        const bonusPts = Number((snap.rules && snap.rules.bonusRessurreicaoPts) || 50);
+        const leftG = Math.max(1, Math.ceil(((snap.me.ghostUntil || snap.now) - snap.now) / 1000));
+        const letters = ["A", "B", "C", "D"];
+        const svgHtml = q.svgTipo ? `<div class="svg-diagram-box">${renderMathSvg(q.svgTipo, q.svgDados)}</div>` : "";
+        const stage = document.getElementById("mainStage");
+        stage.innerHTML = `
+          <div class="sab-alert-banner" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+            <span>✨ <strong>QUESTÃO DE RESSURREIÇÃO</strong> — Acerte antes de <strong id="ressurLeftTxt" class="tabular">${leftG}s</strong> para voltar agora (+${bonusPts} pts)!</span>
+            <span class="badge badge-gold">Substitui a próxima Task</span>
+          </div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+            <span class="badge badge-magenta">👻 RESSURREIÇÃO</span>
+            <span class="badge badge-cyan">${esc(q.topico)}</span>
+            <span class="badge badge-violet">${esc(q.descritor)}</span>
+          </div>
+          <div class="question-stem">${esc(q.enunciado)}</div>
+          ${svgHtml}
+          <div class="options-grid" id="optsGrid">
+            ${stApp.currentOrder.map(function (origIdx, pos) {
+              return `<button type="button" class="opt-btn" data-orig="${origIdx}"><span class="opt-letter">${letters[pos]}</span><span>${esc(q.alternativas[origIdx])}</span></button>`;
+            }).join("")}
+          </div>
+          <div id="qFeedback"></div>
+        `;
+        stage.querySelectorAll(".opt-btn").forEach(function (b) {
+          b.onclick = function () {
+            submitResurrectionAnswer(Number(b.getAttribute("data-orig")));
+          };
+        });
+        syncInteractionLocks();
+      }
+
+      function submitResurrectionAnswer(origIdx) {
+        if (stApp.answeredQ || stApp.submittingAnswer || !stApp.currentQ || isClientOffline()) return;
+        const q = stApp.currentQ;
+        const ok = origIdx === Number(q.correta);
+        const tempoMs = Date.now() - (stApp.taskStartedAt || Date.now());
+        const bonusPts = Number((stApp.snap && stApp.snap.rules && stApp.snap.rules.bonusRessurreicaoPts) || 50);
+        const targetQId = q.id;
+        stApp.submittingAnswer = true;
+        syncInteractionLocks();
+        const fbEl = document.getElementById("qFeedback");
+        if (fbEl) fbEl.innerHTML = '<div style="font-size:12.5px; color:var(--ink-muted); margin-top:6px;">Enviando resposta…</div>';
+
+        OverpassNet.dispatch({
+          type: "RESOLVE_RESURRECTION",
+          alunoId: stApp.profile.alunoId,
+          profile: compactProfile(),
+          questaoId: q.id,
+          descritor: q.descritor,
+          tempoMs: tempoMs,
+          acertou: ok
+        }, function (res) {
+          stApp.submittingAnswer = false;
+          if (res && res.authMismatch) rotateClientIdAndRejoin();
+          if (!stApp.currentQ || stApp.currentQ.id !== targetQId) return;
+          if (!res || !res.ok) {
+            if (res && res.expired) {
+              stApp.answeredQ = true;
+              syncInteractionLocks();
+              showInstantTaskFeedback(false, "⏱️ Tempo de fantasma encerrado — você já voltou automaticamente!", "");
+              return;
+            }
+            syncInteractionLocks();
+            const fbFail = document.getElementById("qFeedback");
+            if (fbFail) fbFail.innerHTML = '<div class="feedback-box" style="border-left-color:var(--danger); color:var(--danger); font-size:13px;">' + esc(MSG_SEND_FAIL) + '</div>';
+            return;
+          }
+          stApp.answeredQ = true;
+          if (ok) {
+            stApp.answeredIds[q.id] = true;
+            stApp.cooldownUntil = 0;
+            AlunoSFX.play("taskOk");
+            OverpassFX.burst(window.innerWidth * 0.42, window.innerHeight * 0.45, "#39FF88", 24);
+          } else {
+            AlunoSFX.play("thud");
+            stApp.cooldownUntil = Date.now() + 2500;
+          }
+          document.querySelectorAll("#optsGrid .opt-btn").forEach(function (el) {
+            el.disabled = true;
+            const idx = Number(el.getAttribute("data-orig"));
+            if (idx === Number(q.correta)) el.classList.add("opt-correct");
+            else if (idx === origIdx && !ok) el.classList.add("opt-wrong");
+          });
+          const headTxt = (res.resurrected)
+            ? ("✨ RESSURREIÇÃO CONCLUÍDA (+" + (res.bonusPts != null ? res.bonusPts : bonusPts) + " pts · +" + (res.bonusEstab || 2) + "% estab.)! Imunidade ativa!")
+            : (ok ? ("✨ RESSURREIÇÃO CONCLUÍDA (+" + bonusPts + " pts)! Você voltou com imunidade!") : ("✖️ RESSURREIÇÃO FALHOU — volta automática aos 25s (Correta: " + esc(q.alternativas[q.correta]) + ")"));
+          showInstantTaskFeedback(ok, headTxt, q.explicacao);
+        });
+      }
+
       function pickNextTask(snap) {
         if (stApp.cooldownTimerId) { clearInterval(stApp.cooldownTimerId); stApp.cooldownTimerId = null; }
         if (stApp.readGateTimerId) { clearInterval(stApp.readGateTimerId); stApp.readGateTimerId = null; }
         if (stApp.unmount3dTimerId) { clearTimeout(stApp.unmount3dTimerId); stApp.unmount3dTimerId = null; }
+        stApp.isResurrectionTask = false;
+        if (snap && snap.me && snap.me.lifeState === "fantasma" && !snap.me.ressurTried) {
+          startResurrectionTask(snap);
+          return;
+        }
         stApp.cooldownUntil = 0;
         stApp.readUnlockAt = 0;
+        stApp.submittingAnswer = false;
         stApp.usedHintForQ = false;
         stApp.taskCounter = (stApp.taskCounter || 0) + 1;
         stApp.taskStartedAt = Date.now();
@@ -927,7 +1533,7 @@
 
         stApp.currentQ = chosenPool[Math.floor(Math.random() * chosenPool.length)];
         stApp.answeredQ = false;
-        stApp.currentOrder = [0, 1, 2, 3];
+        stApp.currentOrder = shuffledOrder();
         stApp.readUnlockAt = Date.now() + (stApp.profile.modoAee ? 2000 : 3500);
         renderTaskStage(snap);
       }
@@ -967,29 +1573,16 @@
         const inp = document.getElementById("inpBinCode");
         const btn = document.getElementById("btnSubmitBin");
         const submitBin = function () {
-          if (stApp.answeredQ) return;
+          if (stApp.answeredQ || stApp.submittingAnswer || isClientOffline()) return;
           const val = (inp.value || "").trim().replace(",", ".");
           if (!val) return;
-          stApp.answeredQ = true;
-          btn.disabled = true;
-          inp.disabled = true;
           const ok = val === String(lock.resposta).trim();
           const tempoMs = Date.now() - (stApp.taskStartedAt || Date.now());
-          if (ok) {
-            stApp.cooldownUntil = 0;
-            AlunoSFX.play("taskOk");
-            OverpassFX.burst(window.innerWidth * 0.42, window.innerHeight * 0.45, "#39FF88", 26);
-          } else {
-            AlunoSFX.play("thud");
-            stApp.cooldownUntil = Date.now() + 4000;
-          }
-
           const targetLockId = lock.id;
-          showInstantTaskFeedback(
-            ok,
-            ok ? "TRAVA DESTRAVADA (+180 pts)!" : ("CÓDIGO INCORRETO (Resposta: " + esc(lock.resposta) + "):"),
-            lock.explicacao
-          );
+          stApp.submittingAnswer = true;
+          syncInteractionLocks();
+          const fbEl = document.getElementById("qFeedback");
+          if (fbEl) fbEl.innerHTML = '<div style="font-size:12.5px; color:var(--ink-muted); margin-top:6px;">Enviando resposta…</div>';
 
           OverpassNet.dispatch({
             type: "SUBMIT_TASK",
@@ -1001,16 +1594,47 @@
             tempoMs: tempoMs,
             acertou: ok
           }, function (res) {
+            stApp.submittingAnswer = false;
             if (res && res.authMismatch) rotateClientIdAndRejoin();
             if (!stApp.currentBinary || stApp.currentBinary.id !== targetLockId) return;
-            const hl = document.getElementById("fbHeadline");
+            if (!res || !res.ok) {
+              syncInteractionLocks();
+              const fbFail = document.getElementById("qFeedback");
+              if (fbFail) fbFail.innerHTML = '<div class="feedback-box" style="border-left-color:var(--danger); color:var(--danger); font-size:13px;">' + esc(MSG_SEND_FAIL) + '</div>';
+              return;
+            }
+            stApp.answeredQ = true;
+            syncInteractionLocks();
+            if (ok) {
+              stApp.cooldownUntil = 0;
+              AlunoSFX.play("taskOk");
+              OverpassFX.burst(window.innerWidth * 0.42, window.innerHeight * 0.45, "#39FF88", 26);
+            } else {
+              AlunoSFX.play("thud");
+              stApp.cooldownUntil = Date.now() + 4000;
+            }
+            const meNow = (stApp.snap && stApp.snap.me) || {};
+            const rulesNow = (stApp.snap && stApp.snap.rules) || {};
+            const isGhostEst = (res.isGhost != null) ? !!res.isGhost : !!(meNow.ghostUntil && hostNow() < meNow.ghostUntil);
+            const isSabEst = !!(meNow.debuff && hostNow() < meNow.debuff.until);
+            const isChaosEst = !!(stApp.snap && stApp.snap.chaos && stApp.snap.chaos.id === "OVERCLOCK_2X" && hostNow() < stApp.snap.chaos.endsAt);
+            const estBinPts = Math.round((180 + Math.min(60, ((meNow.cmb || 0) + 1) * 10)) * (isSabEst ? 0.7 : 1) * (isGhostEst ? (Number(rulesNow.fantasmaPtsMult) || 0.5) : 1) * (isChaosEst ? 2 : 1));
+            const ptsLbl = (ok && res.pts != null) ? res.pts : estBinPts;
+            const gainedSabEst = (res.gainedSab != null)
+              ? !!res.gainedSab
+              : (ok && rulesNow.sabotagemLigada !== false && ((meNow.sabProgress || 0) + 1 >= (Number(rulesNow.tasksPerSab) || 2)) && ((meNow.sabCharges || 0) < (Number(rulesNow.maxSabCharges) || 2)));
+            showInstantTaskFeedback(
+              ok,
+              ok ? ("TRAVA DESTRAVADA (+" + ptsLbl + " pts)" + (isGhostEst ? " (×0,5 Fantasma)" : "") + "!") : ("CÓDIGO INCORRETO (Resposta: " + esc(lock.resposta) + "):"),
+              lock.explicacao
+            );
             const sn = document.getElementById("fbSabNotice");
-            if (hl && ok && res && res.pts != null) hl.textContent = "TRAVA DESTRAVADA (+" + res.pts + " pts)!";
-            if (sn && res && res.gainedSab) sn.innerHTML = ' · <strong style="color:var(--magenta);">⚡ PODER DE SABOTAGEM LIBERADO AO LADO!</strong>';
+            if (sn && gainedSabEst) sn.innerHTML = ' · <strong style="color:var(--magenta);">⚡ PODER DE SABOTAGEM LIBERADO AO LADO!</strong>';
           });
         };
         btn.onclick = submitBin;
         inp.onkeydown = function (e) { if (e.key === "Enter") { e.preventDefault(); submitBin(); } };
+        syncInteractionLocks();
       }
 
       function renderTaskStage(snap) {
@@ -1035,7 +1659,7 @@
 
         if (snap.me && snap.me.debuff && snap.now < snap.me.debuff.until && snap.me.debuff.kind === "NEBLINA" && !stApp.profile.modoAee && stApp.nebulaAppliedForQ !== q.id) {
           stApp.nebulaAppliedForQ = q.id;
-          stApp.currentOrder = stApp.currentOrder.slice().sort(function () { return Math.random() - 0.5; });
+          stApp.currentOrder = shuffledOrder();
         }
 
         const sabAlert = buildSabotageAlertHtml(snap);
@@ -1094,8 +1718,8 @@
             };
           });
           Overpass3D.mount(document.getElementById("game3dCanvas"), snap.episodio, q, stApp.currentOrder, stApp.profile, {
-            readLocked: isLocked,
-            onAnswer: function (origIdx, posIdx, extraEnergy) { submitTaskAnswer(origIdx, extraEnergy); }
+            readLocked: isLocked || isClientOffline(),
+            onAnswer: function (origIdx, posIdx, extraEnergy) { submitTaskAnswer(origIdx, extraEnergy, posIdx); }
           });
         } else {
           Overpass3D.unmount();
@@ -1155,10 +1779,7 @@
               if (ban && ban.parentNode) ban.parentNode.removeChild(ban);
               const box = document.getElementById("optsLegend") || document.getElementById("optsGrid");
               if (box) box.classList.remove("opts-veiled");
-              document.querySelectorAll("#optsLegend .alt-legend-pill, #optsGrid .opt-btn").forEach(function (el) {
-                if (!stApp.answeredQ) el.disabled = false;
-              });
-              Overpass3D.setReadLocked(false);
+              syncInteractionLocks();
             } else {
               if (fill) fill.style.width = Math.max(0, Math.min(100, Math.round((1 - rem / gateMs) * 100))) + "%";
               if (txt) txt.textContent = "📖 Leia o enunciado e calcule no caderno... opções liberam em " + Math.ceil(rem / 1000) + "s";
@@ -1166,49 +1787,23 @@
             }
           }, 150);
         }
+        syncInteractionLocks();
       }
 
-      function submitTaskAnswer(origIdx, extraEnergy) {
-        if (stApp.answeredQ || !stApp.currentQ || Date.now() < stApp.readUnlockAt) return;
+      function submitTaskAnswer(origIdx, extraEnergy, posIdx) {
+        if (stApp.answeredQ || stApp.submittingAnswer || !stApp.currentQ || Date.now() < stApp.readUnlockAt || isClientOffline()) return;
         const q = stApp.currentQ;
-        stApp.answeredQ = true;
-        stApp.epAnsweredCount = (stApp.epAnsweredCount || 0) + 1;
-        if (stApp.readGateTimerId) { clearInterval(stApp.readGateTimerId); stApp.readGateTimerId = null; }
-        if (stApp.unmount3dTimerId) { clearTimeout(stApp.unmount3dTimerId); stApp.unmount3dTimerId = null; }
-        stApp.unmount3dTimerId = setTimeout(function () {
-          stApp.unmount3dTimerId = null;
-          Overpass3D.unmount();
-        }, 650);
-
         const ok = origIdx === Number(q.correta);
         const tempoMs = Date.now() - (stApp.taskStartedAt || Date.now());
-        if (ok) {
-          stApp.answeredIds[q.id] = true;
-          stApp.cooldownUntil = 0;
-          AlunoSFX.play("taskOk");
-          OverpassFX.burst(window.innerWidth * 0.42, window.innerHeight * 0.45, "#39FF88", 24);
-        } else {
-          AlunoSFX.play("thud");
-          stApp.cooldownUntil = Date.now() + 4000;
-        }
-
-        document.querySelectorAll("#optsGrid .opt-btn, #optsLegend .alt-legend-pill").forEach(function (el) {
-          if (el.tagName === "BUTTON") el.disabled = true;
-          const idx = Number(el.getAttribute("data-orig"));
-          if (idx === Number(q.correta)) el.classList.add("opt-correct");
-          else if (idx === origIdx && !ok) el.classList.add("opt-wrong");
-        });
-
-        const bh = document.getElementById("btnSelfHint");
-        if (bh) bh.disabled = true;
-
         const targetQId = q.id;
         const expBase = Math.max(60, 100 + (Number(q.dificuldade) === 3 ? 40 : 0) - (stApp.usedHintForQ ? 20 : 0));
-        showInstantTaskFeedback(
-          ok,
-          ok ? ("TASK CONCLUÍDA (+" + expBase + " pts)!") : ("FALHA NA TASK (Correta: " + esc(q.alternativas[q.correta]) + "):"),
-          q.explicacao
-        );
+
+        stApp.submittingAnswer = true;
+        syncInteractionLocks();
+        const bh = document.getElementById("btnSelfHint");
+        if (bh) bh.disabled = true;
+        const fbEl = document.getElementById("qFeedback");
+        if (fbEl) fbEl.innerHTML = '<div style="font-size:12.5px; color:var(--ink-muted); margin-top:6px;">Enviando resposta…</div>';
 
         OverpassNet.dispatch({
           type: "SUBMIT_TASK",
@@ -1224,56 +1819,146 @@
           tempoMs: tempoMs,
           acertou: ok
         }, function (res) {
+          stApp.submittingAnswer = false;
           if (res && res.authMismatch) rotateClientIdAndRejoin();
           if (!stApp.currentQ || stApp.currentQ.id !== targetQId) return;
-          const hl = document.getElementById("fbHeadline");
+          if (!res || !res.ok) {
+            if (typeof Overpass3D !== "undefined" && Overpass3D.unlockAnswer) Overpass3D.unlockAnswer();
+            if (bh && !stApp.usedHintForQ) bh.disabled = false;
+            syncInteractionLocks();
+            const fbFail = document.getElementById("qFeedback");
+            if (fbFail) fbFail.innerHTML = '<div class="feedback-box" style="border-left-color:var(--danger); color:var(--danger); font-size:13px;">' + esc(MSG_SEND_FAIL) + '</div>';
+            return;
+          }
+
+          stApp.answeredQ = true;
+          stApp.epAnsweredCount = (stApp.epAnsweredCount || 0) + 1;
+          if (stApp.readGateTimerId) { clearInterval(stApp.readGateTimerId); stApp.readGateTimerId = null; }
+          if (stApp.unmount3dTimerId) { clearTimeout(stApp.unmount3dTimerId); stApp.unmount3dTimerId = null; }
+          if (typeof Overpass3D !== "undefined" && Overpass3D.confirmAnswer) {
+            const pIdx = (posIdx != null) ? posIdx : stApp.currentOrder.indexOf(origIdx);
+            Overpass3D.confirmAnswer(ok, pIdx, extraEnergy || 0);
+          }
+          stApp.unmount3dTimerId = setTimeout(function () {
+            stApp.unmount3dTimerId = null;
+            Overpass3D.unmount();
+          }, 650);
+
+          if (ok) {
+            stApp.answeredIds[q.id] = true;
+            stApp.cooldownUntil = 0;
+            AlunoSFX.play("taskOk");
+            OverpassFX.burst(window.innerWidth * 0.42, window.innerHeight * 0.45, "#39FF88", 24);
+          } else {
+            AlunoSFX.play("thud");
+            stApp.cooldownUntil = Date.now() + 4000;
+          }
+
+          document.querySelectorAll("#optsGrid .opt-btn, #optsLegend .alt-legend-pill").forEach(function (el) {
+            if (el.tagName === "BUTTON") el.disabled = true;
+            const idx = Number(el.getAttribute("data-orig"));
+            if (idx === Number(q.correta)) el.classList.add("opt-correct");
+            else if (idx === origIdx && !ok) el.classList.add("opt-wrong");
+          });
+
+          const meNow = (stApp.snap && stApp.snap.me) || {};
+          const rulesNow = (stApp.snap && stApp.snap.rules) || {};
+          const isGhostEst = (res.isGhost != null) ? !!res.isGhost : !!(meNow.ghostUntil && hostNow() < meNow.ghostUntil);
+          const isSabEst = !!(meNow.debuff && hostNow() < meNow.debuff.until);
+          const isChaosEst = !!(stApp.snap && stApp.snap.chaos && stApp.snap.chaos.id === "OVERCLOCK_2X" && hostNow() < stApp.snap.chaos.endsAt);
+          const pitaMult = (q.bonusPitagoras && stApp.snap && stApp.snap.episodio === 6) ? 2.5 : 1.0;
+          const estPts = Math.round((expBase + Math.min(60, ((meNow.cmb || 0) + 1) * 10)) * (isSabEst ? 0.7 : 1) * (isGhostEst ? (Number(rulesNow.fantasmaPtsMult) || 0.5) : 1) * (isChaosEst ? 2 : 1) * pitaMult);
+          const ptsFinal = (res.pts != null) ? res.pts : estPts;
+          const gainedSabEst = (res.gainedSab != null)
+            ? !!res.gainedSab
+            : (ok && rulesNow.sabotagemLigada !== false && ((meNow.sabProgress || 0) + 1 >= (Number(rulesNow.tasksPerSab) || 2)) && ((meNow.sabCharges || 0) < (Number(rulesNow.maxSabCharges) || 2)));
+          const headTxt = ok
+            ? ("TASK CONCLUÍDA (+" + ptsFinal + " pts)" + (isGhostEst ? " (×0,5 Fantasma)" : "") + "!")
+            : ("FALHA NA TASK (Correta: " + esc(q.alternativas[q.correta]) + "):");
+          showInstantTaskFeedback(ok, headTxt, q.explicacao);
           const sn = document.getElementById("fbSabNotice");
-          if (hl && ok && res && res.pts != null) hl.textContent = "TASK CONCLUÍDA (+" + res.pts + " pts)!";
-          if (sn && res && res.gainedSab) sn.innerHTML = ' · <strong style="color:var(--magenta);">⚡ PODER DE SABOTAGEM LIBERADO AO LADO!</strong>';
+          if (sn && gainedSabEst) sn.innerHTML = ' · <strong style="color:var(--magenta);">⚡ PODER DE SABOTAGEM LIBERADO AO LADO!</strong>';
         });
       }
 
       /* ------------------------------------------------------------------
          FASE BÔNUS RECREATIVA: ARENA PAINTBALL 3D (PURA DIVERSÃO EM EQUIPE)
          ------------------------------------------------------------------ */
-      function renderPaintballStage() {
+      function renderPaintballStage(snap) {
         const stage = document.getElementById("mainStage");
         stage.innerHTML = `
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-            <span class="badge badge-gold" style="font-size:12.5px;">🎨 BÔNUS RECREATIVO (SEM NOTA) — PAINTBALL 3D (2m30s)</span>
-            <span style="font-size:12px; color:var(--ink-muted);">Zero questões · Pinte chão e bunkers pela sua equipe!</span>
+            <span class="badge badge-gold" style="font-size:12.5px;">🎨 BÔNUS RECREATIVO (SEM NOTA) — PAINTBALL 3D TÁTICO (2m30s)</span>
+            <span style="font-size:12px; color:var(--ink-muted);">Zero questões · Mire nos rivais com nome real, use bunkers e colete power-ups!</span>
           </div>
           <div class="arena-3d-wrap">
             <canvas id="paintCanvas" class="arena-3d-canvas" width="760" height="410"></canvas>
             <div class="keys-strip">
-              <span><strong style="color:var(--cyan);">TECLADO:</strong> WASD / Setas: Correr entre Bunkers · Shift: Dash Esquiva · Espaço: Atirar Tinta!</span>
+              <span><strong style="color:var(--cyan);">CONTROLES:</strong> WASD/Setas: Mover · Mouse: Mirar · Clique/Espaço: Atirar · R: Recarregar · Shift: Dash Esquiva</span>
               <span style="color:var(--gold); font-weight:800;">Recreativo · Sem Nota · 0 impacto no ranking escolar</span>
             </div>
           </div>
         `;
-        Paintball3D.mount(document.getElementById("paintCanvas"), stApp.profile, function (hits) {
-          OverpassNet.dispatch({ type: "PAINT_SPLAT", alunoId: stApp.profile.alunoId, profile: compactProfile(), hits: hits });
-        });
+        Paintball3D.mount(document.getElementById("paintCanvas"), stApp.profile, function (hits, meta) {
+          OverpassNet.dispatch({
+            type: "PAINT_SPLAT",
+            alunoId: stApp.profile.alunoId,
+            profile: compactProfile(),
+            hits: hits,
+            targetName: meta && meta.targetName,
+            targetCla: meta && meta.targetCla,
+            eliminated: !!(meta && meta.eliminated)
+          });
+        }, snap && snap.publicPlayers);
       }
 
       function renderPauseOrEnd(snap) {
+        stApp.isResurrectionTask = false;
+        const mf = document.getElementById("modalForensic");
+        if (mf) mf.style.display = "none";
         const stage = document.getElementById("mainStage");
         if (snap.status === "PAUSED_BOARD") {
           const proj = !!snap.projectedQuestionId;
           stage.innerHTML = `<div style="text-align:center; padding:32px 12px;">
-            <span class="badge badge-gold">${proj ? "PROJEÇÃO DE RAIO-X ATIVA" : "REUNIÃO DE EMERGÊNCIA"}</span>
-            <h2 style="font-size:26px; margin-top:12px; color:var(--cyan);">${proj ? "📺 PROFESSOR PROJETOU QUESTÃO NO TELÃO — Acompanhem a resolução!" : "OLHEM PARA O TELÃO CENTRAL"}</h2>
+            <span class="badge badge-gold">${proj ? "PROJEÇÃO DE RAIO-X ATIVA" : "PAUSA DO PROFESSOR"}</span>
+            <h2 style="font-size:26px; margin-top:12px; color:var(--cyan);">${proj ? "📺 PROFESSOR PROJETOU QUESTÃO NO TELÃO — Acompanhem a resolução!" : "⏸️ Partida pausada pelo professor"}</h2>
+            <p style="color:var(--ink-muted); margin-top:8px; font-size:13.5px;">${proj ? "O cronômetro e os efeitos estão congelados até a retomada." : "Cronômetro, sabotagens e efeitos congelados — aguarde o professor retomar a partida."}</p>
           </div>`;
           return;
         }
         const clans = Object.keys(snap.clans || {}).map(function (c) { return snap.clans[c]; }).sort(function (a, b) {
           return (b.stability - a.stability) || (b.score - a.score);
         });
+        const meEnd = snap.me || {};
+        const myPrec = (meEnd.tot || 0) > 0 ? Math.round(((meEnd.ok || 0) / meEnd.tot) * 100) : 0;
+        const cat = OverpassNet.BADGE_CATALOG || {};
+        const myBadgesHtml = (Array.isArray(meEnd.badges) && meEnd.badges.length)
+          ? `<div style="margin-top:8px;">
+               <div style="font-size:11px; font-weight:800; color:var(--gold); margin-bottom:5px;">SUAS CONQUISTAS NESTA MISSÃO</div>
+               <div class="badge-tray">${meEnd.badges.map(function (bid) {
+                 const m = cat[bid] || { icone: "🏅", nome: bid };
+                 return `<span class="medal-chip">${m.icone} ${esc(m.nome)}</span>`;
+               }).join("")}</div>
+             </div>`
+          : "";
+        const personalBox = snap.me
+          ? `<div style="padding:12px 14px; background:var(--panel-2); border:1px solid var(--border-strong); border-radius:var(--radius-md);">
+               <div style="font-size:11px; font-weight:800; letter-spacing:0.08em; color:var(--cyan); margin-bottom:8px;">SEU DESEMPENHO INDIVIDUAL · ${esc(meEnd.n || stApp.profile.nome)}</div>
+               <div class="personal-summary-grid">
+                 <div class="kpi-tile"><span class="kpi-label">Pontos</span><span class="kpi-value" style="color:var(--cyan);">${meEnd.pts || 0}</span></div>
+                 <div class="kpi-tile"><span class="kpi-label">Tasks</span><span class="kpi-value" style="color:var(--green);">${meEnd.tasksDone || 0}</span></div>
+                 <div class="kpi-tile"><span class="kpi-label">Precisão</span><span class="kpi-value">${myPrec}%</span></div>
+                 <div class="kpi-tile"><span class="kpi-label">Maior Combo</span><span class="kpi-value" style="color:var(--gold);">×${meEnd.maxCmb || meEnd.cmb || 0}</span></div>
+               </div>
+               ${myBadgesHtml}
+             </div>`
+          : "";
         stage.innerHTML = `
           <div style="text-align:center;">
             <span class="badge ${snap.status === "VICTORY" ? "badge-green" : "badge-magenta"}">${snap.status === "VICTORY" ? "ESTAÇÃO ESTABILIZADA — VITÓRIA!" : "TEMPO ESGOTADO"}</span>
-            <h2 style="font-size:26px; margin-top:8px;">Classificação Competitiva das Equipes</h2>
+            <h2 style="font-size:24px; margin-top:8px;">Encerramento da Missão &amp; Pódio das Equipes</h2>
           </div>
+          ${personalBox}
           <div style="display:flex; flex-direction:column; gap:8px;">
             ${clans.map(function (c, i) {
               const cor = OVERPASS_CLANS[c.id].cor;
@@ -1287,10 +1972,11 @@
       }
 
       document.getElementById("btnToggle3D").onclick = function () {
+        if (stApp.profile && stApp.profile.modoAee) return;
         stApp.use3D = !stApp.use3D;
         this.textContent = stApp.use3D ? "3D: ON" : "3D: OFF";
         this.classList.toggle("btn-primary", stApp.use3D);
-        if (stApp.snap && stApp.snap.status === "ACTIVE" && stApp.currentQ && !stApp.currentBinary && !stApp.answeredQ) {
+        if (stApp.snap && stApp.snap.status === "ACTIVE" && stApp.currentQ && !stApp.currentBinary && !stApp.isResurrectionTask && !stApp.answeredQ) {
           renderTaskStage(stApp.snap);
         }
       };
@@ -1303,9 +1989,32 @@
         if (stApp.readGateTimerId) { clearInterval(stApp.readGateTimerId); stApp.readGateTimerId = null; }
         if (stApp.cooldownTimerId) { clearInterval(stApp.cooldownTimerId); stApp.cooldownTimerId = null; }
         if (stApp.unmount3dTimerId) { clearTimeout(stApp.unmount3dTimerId); stApp.unmount3dTimerId = null; }
+        if (stApp.pendingKeyFn) { window.removeEventListener("keydown", stApp.pendingKeyFn); stApp.pendingKeyFn = null; }
         Overpass3D.unmount(); Paintball3D.unmount();
+        stApp.paintActive = false;
+        if (OverpassNet.stopClientSync) OverpassNet.stopClientSync();
+        stApp.snap = null;
+        stApp.profile = null;
+        stApp.currentQ = null;
+        stApp.currentBinary = null;
+        stApp.lastStatus = null;
+        stApp.lastEp = null;
+        stApp.answeredQ = false;
+        stApp.isResurrectionTask = false;
+        stApp.submittingAnswer = false;
+        stApp.submittingSab = false;
+        stApp.submittingSup = false;
+        stApp.sabUiSig = "";
+        stApp.prevSabCharges = 0;
+        stApp.prevDebuffUntil = 0;
+        stApp.prevGhostUntil = 0;
+        const mf = document.getElementById("modalForensic");
+        if (mf) mf.style.display = "none";
+        const mt = document.getElementById("modalTutorial");
+        if (mt) mt.style.display = "none";
         document.getElementById("screenGame").style.display = "none";
         document.getElementById("screenEntry").style.display = "flex";
+        renderEntryPreview();
       };
       document.getElementById("btnCloseForensic").onclick = function () {
         document.getElementById("modalForensic").style.display = "none";
@@ -1313,30 +2022,47 @@
 
       setInterval(function () {
         if (stApp.snap && (stApp.snap.status === "ACTIVE" || stApp.snap.status === "PAINTBALL")) {
+          const hNow = hostNow();
           stApp.snap.remainingSec = Math.max(0, (stApp.snap.remainingSec || 0) - 1);
           document.getElementById("hudTimer").textContent = fmt(stApp.snap.remainingSec);
           const chaosEl = document.getElementById("chaosLeftTxt");
           if (chaosEl && stApp.snap.chaos) {
-            const leftC = Math.max(0, Math.ceil((stApp.snap.chaos.endsAt - Date.now()) / 1000));
+            const leftC = Math.max(0, Math.ceil((stApp.snap.chaos.endsAt - hNow) / 1000));
             chaosEl.textContent = leftC + "s";
           }
           const debEl = document.getElementById("debuffLeftTxt");
           if (debEl && stApp.snap.me && stApp.snap.me.debuff) {
-            const left = Math.max(0, Math.ceil((stApp.snap.me.debuff.until - Date.now()) / 1000));
+            const left = Math.max(0, Math.ceil((stApp.snap.me.debuff.until - hNow) / 1000));
             debEl.textContent = left + "s";
+          }
+          const ghostEl = document.getElementById("ghostLeftTxt");
+          const ressurEl = document.getElementById("ressurLeftTxt");
+          if ((ghostEl || ressurEl) && stApp.snap.me && stApp.snap.me.ghostUntil) {
+            const leftG = Math.max(0, Math.ceil((stApp.snap.me.ghostUntil - hNow) / 1000));
+            if (ghostEl) ghostEl.textContent = leftG + "s";
+            if (ressurEl) ressurEl.textContent = leftG + "s";
+          }
+          const immEl = document.getElementById("immuneLeftTxt");
+          if (immEl && stApp.snap.me && stApp.snap.me.immuneUntil) {
+            const leftI = Math.max(0, Math.ceil((stApp.snap.me.immuneUntil - hNow) / 1000));
+            immEl.textContent = leftI + "s";
           }
           if (stApp.snap.me && stApp.snap.me.sabCooldownLeft > 0) {
             stApp.snap.me.sabCooldownLeft = Math.max(0, stApp.snap.me.sabCooldownLeft - 1);
-            const btnSab = document.getElementById("btnUseSabotage");
-            if (btnSab) {
-              btnSab.disabled = stApp.snap.me.sabCooldownLeft > 0;
-              btnSab.textContent = stApp.snap.me.sabCooldownLeft > 0
-                ? ("Recarga (" + stApp.snap.me.sabCooldownLeft + "s)")
-                : "⚡ SABOTAR EM SEGREDO";
-            }
+            syncInteractionLocks();
           }
         }
       }, 1000);
+
+      setInterval(function () {
+        if (typeof document !== "undefined" && document.hidden) return;
+        const stNow = stApp.snap;
+        if (!stApp.profile || !stApp.profile.alunoId || !stNow || !stNow.me) return;
+        if (stNow.supersededIds && stNow.supersededIds[stApp.profile.alunoId]) return;
+        if (stNow.status === "LOBBY" || stNow.status === "ACTIVE" || stNow.status === "PAINTBALL" || stNow.status === "PAUSED_BOARD") {
+          OverpassNet.dispatch({ type: "HEARTBEAT", alunoId: stApp.profile.alunoId });
+        }
+      }, 20000);
 
       initEntry();
     })();
