@@ -72,6 +72,7 @@
               <button type="button" id="btnCsv" class="btn btn-sm">📄 Notas CSV</button>
               <button type="button" id="btnLogAbatesCsv" class="btn btn-sm" title="Baixar Log_Abates.csv (somente professor — contém autores dos abates)">🕵️ Log Abates</button>
             </div>
+            <button type="button" id="btnChatSupervision" class="btn btn-sm" style="border-color:var(--gold); color:var(--gold);" title="Consulta administrativa auditada de conversas privadas das equipes (somente professor)">💬 Supervisão de Chat</button>
             <div style="border-top:1px solid var(--border); padding-top:7px; font-size:10px; font-weight:800; letter-spacing:0.08em; color:var(--ink-muted);">MODO EXTRA &amp; TESTE</div>
             <button type="button" id="btnPaintball" class="btn btn-magenta btn-sm" title="Rodada opcional recreativa sem nota (2m30s)">🎨 Paintball (Sem Nota)</button>
             <div style="display:grid; grid-template-columns:1fr 1fr; gap:5px;">
@@ -300,6 +301,12 @@
           <input id="inpSheetsUrl" class="input-neon" type="url" placeholder="https://script.google.com/macros/s/.../exec" style="font-size:13px; padding:8px;">
         </div>
       </div>
+      <div style="margin-top:10px;">
+        <label style="display:inline-flex; align-items:center; gap:7px; font-size:12px; color:var(--ink-muted); cursor:pointer;">
+          <input id="chkLinkWithChat" type="checkbox" checked>
+          <span>Incluir Web API Key pública no link dos Chromebooks para habilitar o <strong>Chat Privado da Equipe</strong> (nunca inclui o PIN do professor)</span>
+        </label>
+      </div>
       <div id="netDiagOut" class="diag-list"></div>
       <div style="margin-top:14px; display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px;">
         <div style="display:flex; gap:6px; flex-wrap:wrap;">
@@ -360,6 +367,68 @@
         <button type="button" id="btnEmergFinish" class="btn" style="width:100%; border-color:var(--danger); color:var(--danger);">🏁 Encerrar partida</button>
       </div>
       <div id="emergMsg" class="diag-list" style="margin-top:10px;"></div>
+    </div>
+  </div>
+
+  <!-- MODAL SUPERVISÃO DE CHAT DAS EQUIPES (CONSULTA ADMINISTRATIVA AUDITADA — SOMENTE PROFESSOR) -->
+  <div id="modalChatSupervision" class="overlay-backdrop" style="display:none;">
+    <div class="overlay-card" style="max-width:740px; border-color:var(--gold);">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+        <div>
+          <span class="badge badge-gold">🔒 SUPERVISÃO DAS EQUIPES · SOMENTE PROFESSOR</span>
+          <h3 style="margin:6px 0 0; font-size:19px;">Consulta administrativa de conversas privadas</h3>
+        </div>
+        <button type="button" id="btnCloseChatSupervision" class="btn btn-sm">Fechar</button>
+      </div>
+
+      <div style="margin-top:10px; padding:9px 12px; border-radius:var(--radius-md); background:rgba(255,184,0,0.12); border:1px solid var(--gold); font-size:12px; color:var(--ink); line-height:1.45;">
+        <strong>⚠️ Atenção ao projetor:</strong> pause a projeção ou abra fora da tela da turma antes de ler mensagens privadas. O acesso exige confirmação explícita, é <strong>somente leitura</strong> (sem editar/apagar) e grava <strong>registro de auditoria</strong>.
+      </div>
+
+      <div style="margin-top:10px; display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+        <label for="inpProfAuditIdent" style="font-size:12px; font-weight:700; color:var(--ink-muted); white-space:nowrap;">Identificação do professor (auditoria):</label>
+        <input id="inpProfAuditIdent" class="input-neon" type="text" maxlength="48" placeholder="Ex.: Prof. Abraão" style="flex:1; min-width:180px; font-size:13px; padding:7px 10px;">
+      </div>
+
+      <div id="supChatFeedback" style="font-size:12px; color:var(--danger); margin-top:6px; min-height:16px;"></div>
+
+      <!-- ETAPA 1: DIRETÓRIO DE EQUIPES -->
+      <div id="supViewTeams">
+        <div id="supTeamsGrid" class="supervision-grid"></div>
+        <details id="supAuditDetails" style="margin-top:14px; border-top:1px solid var(--border); padding-top:10px;">
+          <summary style="cursor:pointer; font-size:12px; font-weight:800; color:var(--cyan); display:flex; align-items:center; justify-content:space-between;">
+            <span>📋 Registro de Acessos (Auditoria)</span>
+            <span id="supAuditCountBadge" class="badge" style="font-size:10px;">0 acessos</span>
+          </summary>
+          <div style="display:flex; justify-content:flex-end; margin-top:8px;">
+            <button type="button" id="btnExportChatAuditCsv" class="btn btn-sm">📥 Baixar Log_Chat_Auditoria.csv</button>
+          </div>
+          <div id="supAuditLogList" style="margin-top:8px; max-height:170px; overflow-y:auto; display:flex; flex-direction:column; gap:5px;"></div>
+        </details>
+      </div>
+
+      <!-- ETAPA 2: CONFIRMAÇÃO EXPLÍCITA -->
+      <div id="supViewConfirm" style="display:none; margin-top:10px; padding:14px; border-radius:var(--radius-md); background:var(--panel-2); border:1.5px solid var(--gold);">
+        <div id="supConfirmText" style="font-size:13px; line-height:1.5; color:var(--ink);"></div>
+        <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:12px; flex-wrap:wrap;">
+          <button type="button" id="btnCancelChatAudit" class="btn btn-sm">Cancelar</button>
+          <button type="button" id="btnConfirmChatAudit" class="btn btn-gold btn-sm">Registrar acesso e abrir conversa</button>
+        </div>
+      </div>
+
+      <!-- ETAPA 3: LEITOR SOMENTE LEITURA -->
+      <div id="supViewReader" style="display:none; margin-top:10px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+          <div id="supReaderTitle" style="font-weight:800; font-size:14px;"></div>
+          <div style="display:flex; gap:6px; align-items:center;">
+            <span class="badge badge-green" style="font-size:10px;">SOMENTE LEITURA · AUDITADO</span>
+            <button type="button" id="btnRefreshChatAudit" class="btn btn-sm">🔄 Atualizar</button>
+            <button type="button" id="btnBackChatSupervision" class="btn btn-sm">← Equipes</button>
+          </div>
+        </div>
+        <div id="supReaderAuditMeta" style="font-size:11px; color:var(--ink-muted); margin-bottom:8px;"></div>
+        <div id="supReaderMessages" class="supervision-viewer-box"></div>
+      </div>
     </div>
   </div>
 
@@ -815,9 +884,12 @@
             return isLocal ? "aluno_local.html" : "index.html";
           });
           const studentOrigin = (window.location.origin && window.location.origin !== "null") ? window.location.origin : "";
-          const studentUrl = studentOrigin + studentPath + "?sala=" + sala + (u ? "&fb=" + encodeURIComponent(u) : "");
+          const withChat = !!(document.getElementById("chkLinkWithChat") && document.getElementById("chkLinkWithChat").checked && key);
+          const studentUrl = studentOrigin + studentPath + "?sala=" + encodeURIComponent(sala) +
+            (u ? "&fb=" + encodeURIComponent(u) : "") +
+            (withChat ? "&k=" + encodeURIComponent(key) : "");
           if (navigator.clipboard) navigator.clipboard.writeText(studentUrl).catch(function () {});
-          document.getElementById("netDiagOut").innerHTML = `<div class="diag-row ok"><span>Link seguro dos Chromebooks (sem API Key/PIN)</span><strong>${esc(studentUrl)}</strong></div>`;
+          document.getElementById("netDiagOut").innerHTML = `<div class="diag-row ok"><span>${withChat ? "Link dos Chromebooks (com Chat Privado · sem PIN)" : "Link dos Chromebooks (sem API Key/PIN)"}</span><strong>${esc(studentUrl)}</strong></div>`;
         };
         document.getElementById("btnDiagNet").onclick = async function () {
           const out = document.getElementById("netDiagOut");
@@ -956,6 +1028,165 @@
         };
 
         document.getElementById("btnSimBots").onclick = toggleBots;
+
+        // Modal Supervisão de Chat das Equipes (Consulta administrativa sob demanda e auditada)
+        const PROF_IDENT_KEY = "overpass_prof_audit_ident_v1";
+        let supPendingCla = "";
+        let supActiveCla = "";
+
+        function fmtAuditDateTime(ts) {
+          const d = new Date(Number(ts) || 0);
+          if (isNaN(d.getTime()) || !ts) return "—";
+          const p2 = function (n) { return String(n).padStart(2, "0"); };
+          return p2(d.getDate()) + "/" + p2(d.getMonth() + 1) + " " + p2(d.getHours()) + ":" + p2(d.getMinutes()) + ":" + p2(d.getSeconds());
+        }
+
+        function renderSupervisionAuditList() {
+          const logs = OverpassNet.getChatAuditLog ? OverpassNet.getChatAuditLog(sala) : [];
+          const badge = document.getElementById("supAuditCountBadge");
+          const list = document.getElementById("supAuditLogList");
+          if (badge) badge.textContent = logs.length + (logs.length === 1 ? " acesso" : " acessos");
+          if (!list) return;
+          if (!logs.length) {
+            list.innerHTML = '<div style="font-size:11.5px; color:var(--ink-muted);">Nenhuma consulta administrativa registrada nesta sala.</div>';
+            return;
+          }
+          list.innerHTML = logs.slice(0, 40).map(function (it) {
+            const cor = (OVERPASS_CLANS[it.cla] && OVERPASS_CLANS[it.cla].cor) || "#00F0FF";
+            return `<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:5px 8px; background:var(--panel-2); border-radius:6px; border-left:3px solid ${cor}; font-size:11.5px;">
+              <span><strong style="color:${cor};">${esc(it.claNome || it.cla)}</strong> · ${esc(it.profIdent)}</span>
+              <span class="tabular" style="color:var(--ink-muted); font-size:11px;">${fmtAuditDateTime(it.openedAt)}</span>
+            </div>`;
+          }).join("");
+        }
+
+        function renderSupervisionMessages(msgs) {
+          const box = document.getElementById("supReaderMessages");
+          if (!box) return;
+          if (!msgs || !msgs.length) {
+            box.innerHTML = '<div style="font-size:12px; color:var(--ink-muted); text-align:center; padding:18px 8px;">Nenhuma mensagem registrada nesta equipe até o momento.</div>';
+            return;
+          }
+          box.innerHTML = msgs.map(function (m) {
+            const d = new Date(Number(m.ts) || 0);
+            const hhmm = isNaN(d.getTime()) || !m.ts ? "" : (String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"));
+            return `<div class="chat-msg" style="max-width:100%;">
+              <div class="chat-msg-meta">
+                <strong>${esc(m.n)}</strong>
+                <span class="tabular" style="color:var(--ink-muted); font-size:10px;">${hhmm}</span>
+              </div>
+              <div class="chat-msg-body">${esc(m.txt)}</div>
+            </div>`;
+          }).join("");
+          box.scrollTop = box.scrollHeight;
+        }
+
+        function showSupervisionDirectory() {
+          supPendingCla = "";
+          supActiveCla = "";
+          document.getElementById("supChatFeedback").textContent = "";
+          document.getElementById("supViewTeams").style.display = "block";
+          document.getElementById("supViewConfirm").style.display = "none";
+          document.getElementById("supViewReader").style.display = "none";
+          const grid = document.getElementById("supTeamsGrid");
+          const rosters = (snapNow && snapNow.rosterByClan) || {};
+          grid.innerHTML = ["VORTICE", "ECLIPSE", "FORJA", "RAIJIN"].map(function (cid) {
+            const info = OVERPASS_CLANS[cid];
+            const count = (rosters[cid] || []).length;
+            return `<div class="supervision-team-card" style="border-left:4px solid ${info.cor};">
+              <div style="display:flex; align-items:center; gap:9px; min-width:0;">
+                ${getClanBadgeSvg(cid, 28)}
+                <div style="min-width:0;">
+                  <div style="font-weight:800; font-size:14px; color:${info.cor};">${esc(info.nome)}</div>
+                  <div style="font-size:11px; color:var(--ink-muted);">${count} integrante(s)</div>
+                </div>
+              </div>
+              <button type="button" class="btn btn-sm btn-open-team-audit" data-cla="${cid}">Consultar conversa</button>
+            </div>`;
+          }).join("");
+          grid.querySelectorAll(".btn-open-team-audit").forEach(function (b) {
+            b.onclick = function () {
+              const cid = b.getAttribute("data-cla");
+              const info = OVERPASS_CLANS[cid];
+              const ident = (document.getElementById("inpProfAuditIdent").value || "").trim();
+              if (ident.length < 2) {
+                document.getElementById("supChatFeedback").textContent = "Informe sua identificação de professor (mínimo 2 caracteres) antes de consultar.";
+                document.getElementById("inpProfAuditIdent").focus();
+                return;
+              }
+              try { localStorage.setItem(PROF_IDENT_KEY, ident); } catch (e) {}
+              supPendingCla = cid;
+              document.getElementById("supChatFeedback").textContent = "";
+              document.getElementById("supViewTeams").style.display = "none";
+              document.getElementById("supViewReader").style.display = "none";
+              document.getElementById("supViewConfirm").style.display = "block";
+              document.getElementById("supConfirmText").innerHTML = `
+                Confirmar consulta administrativa da conversa privada da <strong style="color:${info.cor};">Equipe ${esc(info.nome)}</strong>?<br>
+                <span style="font-size:12px; color:var(--ink-muted);">
+                  Este acesso será registrado com sua identificação (<strong>${esc(ident)}</strong>) e horário atual. Certifique-se de que o projetor não esteja exibindo esta janela para a turma.
+                </span>`;
+            };
+          });
+          renderSupervisionAuditList();
+        }
+
+        document.getElementById("btnChatSupervision").onclick = function () {
+          const dm = document.getElementById("telaoToolsMenu");
+          if (dm) dm.open = false;
+          const inp = document.getElementById("inpProfAuditIdent");
+          if (inp && !inp.value.trim()) {
+            try { inp.value = localStorage.getItem(PROF_IDENT_KEY) || "Professor"; } catch (e) { inp.value = "Professor"; }
+          }
+          showSupervisionDirectory();
+          document.getElementById("modalChatSupervision").style.display = "flex";
+        };
+        document.getElementById("btnCloseChatSupervision").onclick = function () {
+          supPendingCla = "";
+          supActiveCla = "";
+          document.getElementById("modalChatSupervision").style.display = "none";
+        };
+        document.getElementById("btnCancelChatAudit").onclick = showSupervisionDirectory;
+        document.getElementById("btnBackChatSupervision").onclick = showSupervisionDirectory;
+        document.getElementById("btnConfirmChatAudit").onclick = async function () {
+          if (!supPendingCla || !OverpassNet.openTeacherChatAudit) return;
+          const ident = (document.getElementById("inpProfAuditIdent").value || "").trim();
+          const btn = this;
+          const prevTxt = btn.textContent;
+          btn.disabled = true;
+          btn.textContent = "Registrando acesso...";
+          document.getElementById("supChatFeedback").textContent = "";
+          try {
+            const res = await OverpassNet.openTeacherChatAudit(sala, supPendingCla, ident);
+            if (!res || !res.ok) {
+              document.getElementById("supChatFeedback").textContent = (res && res.erro) || "Não foi possível abrir a conversa.";
+              return;
+            }
+            supActiveCla = supPendingCla;
+            const info = OVERPASS_CLANS[supActiveCla];
+            document.getElementById("supViewConfirm").style.display = "none";
+            document.getElementById("supViewTeams").style.display = "none";
+            document.getElementById("supViewReader").style.display = "block";
+            const titleEl = document.getElementById("supReaderTitle");
+            titleEl.textContent = "Conversa privada · Equipe " + info.nome;
+            titleEl.style.color = info.cor;
+            document.getElementById("supReaderAuditMeta").textContent =
+              "Acesso registrado por " + res.auditEntry.profIdent + " em " + fmtAuditDateTime(res.auditEntry.openedAt) + " · Últimas 50 mensagens (somente leitura).";
+            renderSupervisionMessages(res.messages);
+            renderSupervisionAuditList();
+          } finally {
+            btn.disabled = false;
+            btn.textContent = prevTxt;
+          }
+        };
+        document.getElementById("btnRefreshChatAudit").onclick = async function () {
+          if (!supActiveCla || !OverpassNet.refreshTeacherChatReadOnly) return;
+          const res = await OverpassNet.refreshTeacherChatReadOnly(sala, supActiveCla);
+          if (res && res.ok) renderSupervisionMessages(res.messages);
+          else document.getElementById("supChatFeedback").textContent = (res && res.erro) || "Falha ao atualizar leitura.";
+        };
+        document.getElementById("btnExportChatAuditCsv").onclick = function () {
+          if (OverpassNet.exportChatAuditCsv) OverpassNet.exportChatAuditCsv(sala);
+        };
 
         Telao3DScene.init(document.getElementById("telao3dCanvas"));
         OverpassNet.initHost(sala, render);

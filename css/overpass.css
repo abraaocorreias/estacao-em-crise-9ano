@@ -1390,3 +1390,165 @@
   .question-card { padding: 12px 16px; gap: 10px; }
   .mission-node { padding: 5px 6px; font-size: 10.5px; }
 }
+
+/* ==========================================================================
+   Chat Privado por Equipe (Aluno) & Supervisão Docente Auditada (Telão)
+   ========================================================================== */
+.team-chat-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.team-chat-btn.active {
+  border-color: var(--cyan);
+  color: var(--cyan);
+  box-shadow: var(--glow-cyan);
+}
+.chat-unread-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--magenta);
+  color: #FFFFFF;
+  font-size: 10px;
+  font-weight: 900;
+  line-height: 1;
+}
+.team-chat-drawer {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  width: 340px;
+  max-width: calc(100vw - 24px);
+  height: 410px;
+  max-height: calc(100vh - 96px);
+  z-index: 48;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border: 1.5px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+}
+.team-chat-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--panel-2);
+  border-bottom: 1px solid var(--border);
+  border-left: 4px solid var(--cyan);
+}
+.team-chat-messages {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.team-chat-empty {
+  margin: auto 0;
+  text-align: center;
+  font-size: 12px;
+  color: var(--ink-muted);
+  line-height: 1.5;
+  padding: 16px 8px;
+}
+.chat-msg {
+  max-width: 88%;
+  align-self: flex-start;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 10px 10px 10px 3px;
+  padding: 7px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.chat-msg.mine {
+  align-self: flex-end;
+  background: rgba(0, 240, 255, 0.11);
+  border-color: rgba(0, 240, 255, 0.35);
+  border-radius: 10px 10px 3px 10px;
+}
+.chat-msg-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--ink);
+}
+.chat-msg-body {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--ink);
+  word-break: break-word;
+  white-space: pre-wrap;
+}
+.team-chat-status {
+  padding: 6px 11px;
+  background: rgba(255, 184, 0, 0.12);
+  border-top: 1px solid rgba(255, 184, 0, 0.35);
+  color: var(--gold);
+  font-size: 11px;
+  font-weight: 700;
+}
+.team-chat-form {
+  padding: 9px 10px;
+  background: var(--panel-2);
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.team-chat-input {
+  padding: 8px 10px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.team-chat-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.supervision-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+.supervision-team-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  background: var(--panel-2);
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.supervision-viewer-box {
+  max-height: 300px;
+  overflow-y: auto;
+  padding: 10px 12px;
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+@media (max-width: 720px) {
+  .team-chat-drawer { right: 8px; left: 8px; width: auto; bottom: 8px; }
+  .supervision-grid { grid-template-columns: 1fr; }
+}

@@ -1422,9 +1422,10 @@ const Overpass3D = (function () {
 
     keydownFn = function (e) {
       if (isModalOverlayOpen()) return;
+      const tag = (e.target && e.target.tagName) || "";
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target && e.target.isContentEditable)) return;
       if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].indexOf(e.code) !== -1) {
-        const tag = (e.target && e.target.tagName) || "";
-        if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT") e.preventDefault();
+        e.preventDefault();
       }
       if (!keys[e.code]) handleDiscreteKey(e.code);
       keys[e.code] = true;
@@ -2452,9 +2453,10 @@ const Paintball3D = (function () {
 
     keydownFn = function (e) {
       if (isModalOverlayOpen()) return;
+      const tag = (e.target && e.target.tagName) || "";
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target && e.target.isContentEditable)) return;
       if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].indexOf(e.code) !== -1) {
-        const tag = (e.target && e.target.tagName) || "";
-        if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT") e.preventDefault();
+        e.preventDefault();
       }
       if ((e.code === "ShiftLeft" || e.code === "ShiftRight") && st.dashT <= 0 && st.koT <= 0) {
         st.dashT = 0.28;

@@ -22,10 +22,20 @@ const OverpassNet = (function () {
   };
 
   const LS_ROOM_PREFIX = "overpass_crisis_room_v2_";
+  const LS_CHAT_PREFIX = "overpass_crisis_chat_v2_";
   const LS_CFG_KEY = "overpass_fb_cfg_v2";
   const LS_HOST_AUTH_KEY = "overpass_fb_host_auth_v2";
+  const LS_CLIENT_AUTH_KEY = "overpass_fb_client_auth_v2";
   const LS_CLIENT_KEY = "overpass_client_secret_v2";
   const DEFAULT_GH_DB_URL = "https://retafinal9ano-default-rtdb.firebaseio.com";
+  // Opcional: cole aqui a Web API Key pública do projeto Firebase se quiser chat automático sem ?k= na URL
+  const DEFAULT_GH_API_KEY = "";
+
+  const CHAT_MAX_LEN = 250;
+  const CHAT_HISTORY_LIMIT = 50;
+  const CHAT_COOLDOWN_MS = 2500;
+  const CHAT_POLL_OPEN_MS = 2500;
+  const CHAT_POLL_CLOSED_MS = 6000;
 
   // Parâmetros configuráveis — Abate Furtivo / Modo Fantasma
   const IMUNIDADE_S = 75;
@@ -56,6 +66,28 @@ const OverpassNet = (function () {
   // Estado Firebase Host/Client
   let fbCfg = { dbUrl: "", apiKey: "", profPin: "", sheetsUrl: "" };
   let hostAuth = { idToken: "", refreshToken: "", uid: "", expiresAt: 0 };
+  let clientAuth = { idToken: "", refreshToken: "", uid: "", expiresAt: 0 };
+  let clientAuthPromise = null;
+  let memberClansDirty = false;
+  let memberClansInFlight = false;
+  let hostAuditedClans = {};
+  let localChatRates = {};
+  let chatCtx = {
+    gen: 0,
+    cla: "",
+    sessionId: "",
+    messages: [],
+    unreadCount: 0,
+    open: false,
+    lastSeenTs: 0,
+    lastSentAt: 0,
+    sending: false,
+    lastErr: "",
+    timer: null,
+    listeners: [],
+    linkSentFor: "",
+    pullInFlight: false
+  };
   let hostPersistTimer = null;
   let hostInboxTimer = null;
   let hostClockTimer = null;
@@ -111,8 +143,29 @@ const OverpassNet = (function () {
     }
   } catch (e) {}
   try {
+    if (typeof window !== "undefined" && window.location && window.location.search && typeof URLSearchParams !== "undefined") {
+      const sp = new URLSearchParams(window.location.search);
+      const urlKey = String(sp.get("k") || "").trim();
+      if (urlKey.length >= 20 && urlKey.length <= 120) {
+        fbCfg.apiKey = urlKey;
+        try { localStorage.setItem(LS_CFG_KEY, JSON.stringify(fbCfg)); } catch (e2) {}
+        try {
+          if (window.history && window.history.replaceState) {
+            sp.delete("k");
+            const qs = sp.toString();
+            window.history.replaceState(null, "", window.location.pathname + (qs ? "?" + qs : "") + (window.location.hash || ""));
+          }
+        } catch (e3) {}
+      }
+    }
+  } catch (e) {}
+  try {
     const savedAuth = JSON.parse(localStorage.getItem(LS_HOST_AUTH_KEY) || "null");
     if (savedAuth && savedAuth.refreshToken) hostAuth = Object.assign(hostAuth, savedAuth);
+  } catch (e) {}
+  try {
+    const savedCliAuth = JSON.parse(localStorage.getItem(LS_CLIENT_AUTH_KEY) || "null");
+    if (savedCliAuth && savedCliAuth.refreshToken) clientAuth = Object.assign(clientAuth, savedCliAuth);
   } catch (e) {}
   try {
     clientSecret = localStorage.getItem(LS_CLIENT_KEY) || "";
@@ -222,6 +275,14 @@ const OverpassNet = (function () {
     }
   };
 
+  function createChatSessionId() {
+    return "CS_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6);
+  }
+
+  function getEffectiveClientApiKey() {
+    return String(fbCfg.apiKey || DEFAULT_GH_API_KEY || "").trim();
+  }
+
   function createRoomState(room, epNum, durMin, keepCampaignFrom) {
     const m = epMeta(epNum || 1);
     const durSec = (Number(durMin) || 35) * 60;
@@ -247,6 +308,7 @@ const OverpassNet = (function () {
       sala: cleanRoom(room),
       episodio: m.numero,
       status: "LOBBY", // LOBBY | ACTIVE | PAINTBALL | PAUSED_BOARD | VICTORY | DEFEAT
+      chatSessionId: (keepCampaignFrom && keepCampaignFrom.chatSessionId) ? String(keepCampaignFrom.chatSessionId) : createChatSessionId(),
       pausedAt: 0,
       pausedFromStatus: "ACTIVE",
       climax: false,
@@ -274,6 +336,7 @@ const OverpassNet = (function () {
       errorStats: {},
       logs: [],
       abateLog: [],
+      chatAudit: (keepCampaignFrom && Array.isArray(keepCampaignFrom.chatAudit)) ? keepCampaignFrom.chatAudit.slice(-300) : [],
       feed: [
         { t: Date.now(), tipo: "sys", txt: "Lobby da Estação " + cleanRoom(room) + " aberto! Escolham suas equipes (limite equilibrado automático)." }
       ]
@@ -308,6 +371,7 @@ const OverpassNet = (function () {
           immuneUntil: 0,
           ghostUntil: 0,
           ressurTried: false,
+          authUid: old.authUid ? String(old.authUid).slice(0, 64) : "",
           activeAbateLogId: null,
           lastTargetId: null,
           debuff: null,
@@ -347,6 +411,7 @@ const OverpassNet = (function () {
     st.sala = cleanRoom(st.sala || currentRoom);
     st.episodio = Number(st.episodio) || 1;
     st.status = st.status || "LOBBY";
+    st.chatSessionId = (typeof st.chatSessionId === "string" && st.chatSessionId.length >= 4) ? st.chatSessionId.slice(0, 32) : createChatSessionId();
     st.pausedAt = Number(st.pausedAt) || 0;
     st.pausedFromStatus = (st.pausedFromStatus === "PAINTBALL") ? "PAINTBALL" : "ACTIVE";
     st.cmdSeq = Number(st.cmdSeq) || 0;
@@ -437,6 +502,7 @@ const OverpassNet = (function () {
       p.paintHits = Number(p.paintHits) || 0;
       p.lastSeenAt = Number(p.lastSeenAt) || 0;
       p.reclaimUnlocked = !!p.reclaimUnlocked;
+      p.authUid = p.authUid ? String(p.authUid).slice(0, 64) : "";
       p.badges = Array.isArray(p.badges) ? p.badges : [];
     });
     st.supersededIds = (st.supersededIds && typeof st.supersededIds === "object") ? st.supersededIds : {};
@@ -450,6 +516,7 @@ const OverpassNet = (function () {
     st.errorStats = (st.errorStats && typeof st.errorStats === "object") ? st.errorStats : {};
     st.logs = Array.isArray(st.logs) ? st.logs : [];
     st.abateLog = Array.isArray(st.abateLog) ? st.abateLog : [];
+    st.chatAudit = Array.isArray(st.chatAudit) ? st.chatAudit : [];
     st.feed = Array.isArray(st.feed) ? st.feed : [];
     return st;
   }
@@ -827,18 +894,39 @@ const OverpassNet = (function () {
       eng: 30, sup: 0,
       sabProgress: 0, sabCharges: 0, lastSabAt: 0, sabUsed: 0,
       sabReceived: 0, immuneUntil: 0, ghostUntil: 0, ressurTried: false, activeAbateLogId: null, lastTargetId: null, debuff: null,
-      detCooldownUntil: 0, unmasks: 0, paintHits: 0, lastSeenAt: Date.now(), reclaimUnlocked: false, badges: []
+      detCooldownUntil: 0, unmasks: 0, paintHits: 0, lastSeenAt: Date.now(), reclaimUnlocked: false, authUid: "", badges: []
     };
     st.players[cleanPid] = p;
+    memberClansDirty = true;
     if (!quiet) addFeed(st, "join", p.n + " conectou na Estação (Equipe " + CLAN_NAMES[preferredCla] + ").", preferredCla);
     return p;
+  }
+
+  function bindPlayerAuthUid(st, player, verifiedAuthUid) {
+    if (!st || !player || typeof verifiedAuthUid !== "string") return false;
+    const cleanUid = verifiedAuthUid.trim().slice(0, 64);
+    if (cleanUid.length < 6) return false;
+    let changed = false;
+    Object.keys(st.players || {}).forEach(function (oid) {
+      const other = st.players[oid];
+      if (other && other.id !== player.id && other.authUid === cleanUid) {
+        other.authUid = "";
+        changed = true;
+      }
+    });
+    if (player.authUid !== cleanUid) {
+      player.authUid = cleanUid;
+      changed = true;
+    }
+    if (changed) memberClansDirty = true;
+    return changed;
   }
 
   function isHostOnlyAction(type) {
     return type === "HOST_CMD" || type === "AUTO_BALANCE" || type === "HOST_MOVE_PLAYER" || type === "HOST_UNLOCK_RECLAIM" || type === "HOST_RESTORE_BACKUP";
   }
 
-  function applyActionOnState(st, action, isHostOrigin) {
+  function applyActionOnState(st, action, isHostOrigin, verifiedAuthUid) {
     normalizeState(st);
     const now = Date.now();
     housekeep(st, now);
@@ -853,10 +941,18 @@ const OverpassNet = (function () {
     }
     if (!isHostOnlyAction(type) && action.alunoId && st.players && st.players[action.alunoId]) {
       st.players[action.alunoId].lastSeenAt = now;
+      if (verifiedAuthUid) bindPlayerAuthUid(st, st.players[action.alunoId], verifiedAuthUid);
     }
 
     if (type === "HEARTBEAT") {
       return { ok: true, silent: true };
+    }
+
+    if (type === "LINK_CHAT_UID") {
+      const pLink = st.players && st.players[action.alunoId];
+      if (!pLink) return { ok: false, erro: "Tripulante não encontrado." };
+      const linked = verifiedAuthUid ? bindPlayerAuthUid(st, pLink, verifiedAuthUid) : false;
+      return { ok: true, silent: true, linked: linked };
     }
 
     if (type === "JOIN_LOBBY") {
@@ -874,7 +970,9 @@ const OverpassNet = (function () {
           }
         }
       }
-      ensurePlayerInState(st, pid, action, false);
+      const pJoined = ensurePlayerInState(st, pid, action, false);
+      if (verifiedAuthUid && pJoined) bindPlayerAuthUid(st, pJoined, verifiedAuthUid);
+      memberClansDirty = true;
       if (st.status === "LOBBY") recalcGoals(st);
       return { ok: true };
     }
@@ -904,6 +1002,9 @@ const OverpassNet = (function () {
       target.id = newId;
       target.lastSeenAt = now;
       target.reclaimUnlocked = false;
+      target.authUid = "";
+      if (verifiedAuthUid) bindPlayerAuthUid(st, target, verifiedAuthUid);
+      memberClansDirty = true;
       if (action.classe) target.cls = action.classe;
       if (action.custom) target.custom = sanitizeCustom(action.custom);
       if (action.modoAee !== undefined) target.aee = !!(action.modoAee != null ? action.modoAee : target.aee);
@@ -942,6 +1043,8 @@ const OverpassNet = (function () {
       }
       p.cla = action.cla;
       p.clanChosen = true;
+      if (verifiedAuthUid) bindPlayerAuthUid(st, p, verifiedAuthUid);
+      memberClansDirty = true;
       recalcGoals(st);
       addFeed(st, "info", p.n + " entrou na Equipe " + CLAN_NAMES[p.cla] + ".", p.cla);
       return { ok: true };
@@ -949,6 +1052,7 @@ const OverpassNet = (function () {
 
     if (type === "AUTO_BALANCE") {
       runAutoBalance(st);
+      memberClansDirty = true;
       st.cmdSeq = (Number(st.cmdSeq) || 0) + 1;
       addFeed(st, "sys", "Professor balanceou automaticamente as 4 equipes (limite ⌈N/4⌉)!", null);
       return { ok: true };
@@ -966,6 +1070,7 @@ const OverpassNet = (function () {
       const oldCla = p.cla;
       p.cla = action.cla;
       p.clanChosen = true;
+      memberClansDirty = true;
       if (st.status === "ACTIVE" && st.privateCases && st.privateCases[oldCla] && st.privateCases[oldCla].victimId === p.id) {
         delete st.privateCases[oldCla];
       }
@@ -1422,8 +1527,10 @@ const OverpassNet = (function () {
       if (cmd === "RESET_ROOM") {
         const keepCamp = action.keepCampaign !== false ? st : null;
         const nextSt = createRoomState(st.sala, action.episodio || st.episodio, action.duracaoMin || 35, keepCamp);
+        nextSt.chatSessionId = createChatSessionId();
         Object.keys(st).forEach(function (k) { delete st[k]; });
         Object.assign(st, nextSt);
+        memberClansDirty = true;
       } else if (cmd === "SELECT_EPISODE") {
         const mDurMin = Math.max(10, Math.round((st.timer.matchDurationSec || 2100) / 60));
         const nextSt = createRoomState(st.sala, action.episodio, mDurMin, st);
@@ -1491,7 +1598,10 @@ const OverpassNet = (function () {
         if (st.status === "ACTIVE" || st.status === "PAINTBALL") st.timer.startedAt = now;
         addFeed(st, "sys", "Professor adicionou +" + (action.deltaMin || 2) + " min ao relógio da Estação.", null);
       } else if (cmd === "START_MATCH") {
-        if (action.autoBalance) runAutoBalance(st);
+        if (action.autoBalance) {
+          runAutoBalance(st);
+          memberClansDirty = true;
+        }
         if (st.status === "PAUSED_BOARD" && st.pausedAt) {
           const pausedMs = Math.max(0, now - st.pausedAt);
           if (pausedMs > 0) shiftTimestampsForPause(st, pausedMs);
@@ -1602,6 +1712,7 @@ const OverpassNet = (function () {
       Object.assign(st, check.state);
       st.cmdSeq = nextSeq;
       st.updatedAt = now;
+      memberClansDirty = true;
       if ((st.status === "ACTIVE" || st.status === "PAINTBALL") && st.timer && st.timer.remainingSec > 0 && !st.timer.startedAt) {
         st.timer.startedAt = now;
       }
@@ -1707,6 +1818,7 @@ const OverpassNet = (function () {
       sala: st.sala,
       episodio: st.episodio,
       status: st.status,
+      chatSessionId: st.chatSessionId,
       climax: !!st.climax,
       cmdSeq: st.cmdSeq || 0,
       syncStatus: hostSyncStatus,
@@ -1828,6 +1940,101 @@ const OverpassNet = (function () {
     return hostAuth.idToken;
   }
 
+  async function ensureClientAuth() {
+    const apiKey = getEffectiveClientApiKey();
+    if (!apiKey) return null;
+    const now = Date.now();
+    if (clientAuth.idToken && clientAuth.uid && clientAuth.expiresAt > now + 60000) {
+      return clientAuth;
+    }
+    if (clientAuthPromise) return clientAuthPromise;
+    clientAuthPromise = (async function () {
+      try {
+        if (clientAuth.refreshToken) {
+          try {
+            const r = await fetchWithTimeout("https://securetoken.googleapis.com/v1/token?key=" + encodeURIComponent(apiKey), {
+              method: "POST",
+              headers: { "Content-Type": "application/x-www-form-urlencoded" },
+              body: "grant_type=refresh_token&refresh_token=" + encodeURIComponent(clientAuth.refreshToken)
+            }, 8000);
+            if (r.ok) {
+              const d = await r.json();
+              clientAuth = {
+                idToken: d.id_token,
+                refreshToken: d.refresh_token,
+                uid: d.user_id,
+                expiresAt: Date.now() + (Number(d.expires_in) || 3600) * 1000
+              };
+              try { localStorage.setItem(LS_CLIENT_AUTH_KEY, JSON.stringify(clientAuth)); } catch (e) {}
+              return clientAuth;
+            }
+          } catch (e) {}
+        }
+        const r2 = await fetchWithTimeout("https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=" + encodeURIComponent(apiKey), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ returnSecureToken: true })
+        }, 8000);
+        if (!r2.ok) return null;
+        const d2 = await r2.json();
+        clientAuth = {
+          idToken: d2.idToken,
+          refreshToken: d2.refreshToken,
+          uid: d2.localId,
+          expiresAt: Date.now() + (Number(d2.expiresIn) || 3600) * 1000
+        };
+        try { localStorage.setItem(LS_CLIENT_AUTH_KEY, JSON.stringify(clientAuth)); } catch (e) {}
+        return clientAuth;
+      } catch (e) {
+        return null;
+      } finally {
+        clientAuthPromise = null;
+      }
+    })();
+    return clientAuthPromise;
+  }
+
+  async function syncMemberClansNow(skipWaitReady) {
+    if (role !== "host" || !state || !fbCfg.dbUrl || !fbCfg.apiKey) return false;
+    if (!skipWaitReady && hostReadyPromise) {
+      await hostReadyPromise.catch(function () {});
+    }
+    if (memberClansInFlight) return false;
+    memberClansInFlight = true;
+    try {
+      const base = trimSlash(fbCfg.dbUrl);
+      const map = {};
+      Object.keys(state.players || {}).forEach(function (pid) {
+        const p = state.players[pid];
+        if (p && p.authUid && CLAN_NAMES[p.cla]) {
+          map[p.authUid] = { cla: p.cla, n: String(p.n || "Tripulante").slice(0, 26), pid: p.id };
+        }
+      });
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const token = await ensureHostIdToken();
+        const r = await fetchWithTimeout(base + "/rooms/" + state.sala + "/memberClans.json?auth=" + encodeURIComponent(token), {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(map)
+        }, 8000);
+        if (r.ok) {
+          memberClansDirty = false;
+          return true;
+        }
+        if ((r.status === 401 || r.status === 403) && attempt === 0) {
+          await recoverHostAuth(state.sala, token);
+          continue;
+        }
+        break;
+      }
+      return false;
+    } catch (e) {
+      return false;
+    } finally {
+      memberClansInFlight = false;
+    }
+  }
+
   async function claimHostAuthOnly(room, token) {
     const base = trimSlash(fbCfg.dbUrl);
     const pin = String(fbCfg.profPin || "").trim();
@@ -1896,11 +2103,15 @@ const OverpassNet = (function () {
           state = saved;
           resumedFromCloud = true;
           saveLocal(state);
+          memberClansDirty = true;
+          await syncMemberClansNow(true);
           await publishPublicNow(true);
           notifyListeners();
           return true;
         }
       }
+      memberClansDirty = true;
+      await syncMemberClansNow(true);
       await persistPrivateNow(true);
       await publishPublicNow(true);
       return false;
@@ -2005,6 +2216,7 @@ const OverpassNet = (function () {
         hostSyncStatus = "synced";
         hostSyncErr = "";
         hostLastSyncAt = Date.now();
+        if (memberClansDirty) syncMemberClansNow(true);
       } else {
         hostSyncStatus = "error";
         hostSyncErr = "Falha de rede (" + (lastErr || "timeout") + ") — tentando reenviar...";
@@ -2070,7 +2282,10 @@ const OverpassNet = (function () {
         if (!msgs || typeof msgs !== "object") return;
         Object.keys(msgs).forEach(function (mid) {
           const m = msgs[mid];
-          if (m && m.type) batch.push({ aid: aid, mid: mid, ts: m.ts || 0, action: m.payload || m });
+          if (m && m.type) {
+            const verifiedUid = (typeof m.authUid === "string" && m.authUid.length >= 6) ? m.authUid.slice(0, 64) : "";
+            batch.push({ aid: aid, mid: mid, ts: m.ts || 0, authUid: verifiedUid, action: m.payload || m });
+          }
         });
       });
       if (!batch.length) return;
@@ -2087,8 +2302,8 @@ const OverpassNet = (function () {
           const act = Object.assign({}, item.action, { alunoId: item.aid });
           if (!isHostOnlyAction(act.type)) {
             try {
-              applyActionOnState(state, act, false);
-              if (act.type !== "HEARTBEAT") mutated = true;
+              applyActionOnState(state, act, false, item.authUid);
+              if (act.type !== "HEARTBEAT" && act.type !== "LINK_CHAT_UID") mutated = true;
             } catch (actErr) {
               console.warn("[Overpass Host action]", act.type, actErr);
             }
@@ -2113,6 +2328,7 @@ const OverpassNet = (function () {
       if (!delRes.ok) {
         console.warn("[Overpass PATCH inbox]", delRes.status);
       }
+      if (memberClansDirty) syncMemberClansNow(true);
       if (mutated) scheduleHostBroadcast(false);
     } catch (e) {
       console.warn("[Overpass pollHostInbox]", e);
@@ -2129,6 +2345,9 @@ const OverpassNet = (function () {
     currentRoom = cleanRoom(room);
     state = loadLocal(currentRoom);
     hostUserMutated = false;
+    hostAuditedClans = {};
+    memberClansDirty = true;
+    stopTeamChatSync();
     hostSyncStatus = (fbCfg.dbUrl && fbCfg.apiKey) ? "syncing" : "idle";
     hostSyncErr = "";
     if (hostRetryTimer) { clearTimeout(hostRetryTimer); hostRetryTimer = null; }
@@ -2239,6 +2458,7 @@ const OverpassNet = (function () {
       pub.cmdSeq || 0,
       pub.updatedAt || 0,
       pub.status,
+      pub.chatSessionId || "",
       pub.episodio,
       pub.totalPlayers || 0,
       !!pub.climax,
@@ -2369,6 +2589,7 @@ const OverpassNet = (function () {
 
   function stopClientSync() {
     clientSyncGen++;
+    stopTeamChatSync();
     if (clientSse) { try { clientSse.close(); } catch (e) {} clientSse = null; }
     if (clientPollTimer) { clearInterval(clientPollTimer); clientPollTimer = null; }
     if (sseReconnectTimer) { clearTimeout(sseReconnectTimer); sseReconnectTimer = null; }
@@ -2395,12 +2616,18 @@ const OverpassNet = (function () {
         if (ev.data.kind === "STATE") {
           state = loadLocal(currentRoom);
           notifyListeners();
+          if (chatCtx.listeners.length) pullTeamChatOnce();
+        } else if (ev.data.kind === "TEAM_CHAT") {
+          if (chatCtx.listeners.length && ev.data.cla === chatCtx.cla) {
+            pullTeamChatOnce();
+          }
         }
       };
     }
 
     if (fbCfg.dbUrl && alunoId) {
       ensureClientClaim(currentRoom, alunoId);
+      if (getEffectiveClientApiKey()) ensureClientAuth();
       startClientRemoteSync();
     }
     notifyListeners();
@@ -2428,7 +2655,11 @@ const OverpassNet = (function () {
 
     // 2. Se sou Cliente com Firebase configurado: aguardo claim write-once e gravo em /inbox/$alunoId/$msgId
     if (fbCfg.dbUrl && myId) {
-      ensureClientClaim(currentRoom, myId).then(function () {
+      Promise.all([
+        ensureClientClaim(currentRoom, myId),
+        getEffectiveClientApiKey() ? ensureClientAuth().catch(function () { return null; }) : Promise.resolve(null)
+      ]).then(function (pair) {
+        const authInfo = pair[1];
         const msgId = "M_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7);
         const body = {
           ck: clientSecret,
@@ -2436,7 +2667,12 @@ const OverpassNet = (function () {
           ts: Date.now(),
           payload: action
         };
-        return fetchWithTimeout(trimSlash(fbCfg.dbUrl) + "/rooms/" + currentRoom + "/inbox/" + encodeURIComponent(myId) + "/" + msgId + ".json", {
+        let authQuery = "";
+        if (authInfo && authInfo.idToken && authInfo.uid) {
+          body.authUid = authInfo.uid;
+          authQuery = "?auth=" + encodeURIComponent(authInfo.idToken);
+        }
+        return fetchWithTimeout(trimSlash(fbCfg.dbUrl) + "/rooms/" + currentRoom + "/inbox/" + encodeURIComponent(myId) + "/" + msgId + ".json" + authQuery, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body)
@@ -2449,7 +2685,7 @@ const OverpassNet = (function () {
         }
         if (r && r.ok) {
           noteClientNetOk();
-          if (clientPullNowFn && action.type !== "HEARTBEAT") {
+          if (clientPullNowFn && action.type !== "HEARTBEAT" && action.type !== "LINK_CHAT_UID") {
             setTimeout(clientPullNowFn, 900);
           }
         } else {
@@ -2487,6 +2723,7 @@ const OverpassNet = (function () {
       sala: st.sala,
       episodio: st.episodio,
       status: st.status,
+      chatSessionId: st.chatSessionId,
       climax: !!st.climax,
       updatedAt: st.updatedAt || Date.now(),
       timer: st.timer,
@@ -2989,10 +3226,10 @@ const OverpassNet = (function () {
   }
 
   const BACKUP_STATE_KEYS = [
-    "version", "sala", "episodio", "status", "pausedAt", "pausedFromStatus", "climax", "cmdSeq", "projectedQuestionId",
+    "version", "sala", "episodio", "status", "chatSessionId", "pausedAt", "pausedFromStatus", "climax", "cmdSeq", "projectedQuestionId",
     "updatedAt", "rules", "timer", "station", "chaos", "ghostAlert", "supersededIds",
     "reclaimRejects", "clans", "players", "privateCases", "revealedCases", "errorStats",
-    "logs", "abateLog", "feed"
+    "logs", "abateLog", "chatAudit", "feed"
   ];
   const VALID_ROOM_STATUSES = ["LOBBY", "ACTIVE", "PAINTBALL", "PAUSED_BOARD", "VICTORY", "DEFEAT"];
 
@@ -3001,7 +3238,15 @@ const OverpassNet = (function () {
     BACKUP_STATE_KEYS.forEach(function (k) {
       if (src[k] !== undefined) picked[k] = src[k];
     });
-    return JSON.parse(JSON.stringify(picked));
+    const cloned = JSON.parse(JSON.stringify(picked));
+    if (cloned.players && typeof cloned.players === "object") {
+      Object.keys(cloned.players).forEach(function (pid) {
+        if (cloned.players[pid] && typeof cloned.players[pid] === "object") {
+          delete cloned.players[pid].authUid;
+        }
+      });
+    }
+    return cloned;
   }
 
   function buildRoomBackup(room) {
@@ -3012,6 +3257,11 @@ const OverpassNet = (function () {
     const now = Date.now();
     const cleanSt = pickBackupState(src);
     normalizeState(cleanSt);
+    if (cleanSt.players && typeof cleanSt.players === "object") {
+      Object.keys(cleanSt.players).forEach(function (pid) {
+        if (cleanSt.players[pid]) delete cleanSt.players[pid].authUid;
+      });
+    }
     if (cleanSt.status === "ACTIVE" || cleanSt.status === "PAINTBALL") {
       cleanSt.timer = Object.assign({}, cleanSt.timer, {
         remainingSec: calcRemaining(src, now),
@@ -3165,6 +3415,548 @@ const OverpassNet = (function () {
     return out;
   }
 
+  /* ------------------------------------------------------------------
+     Chat Privado por Equipe (Isolamento Firebase + Supervisão Docente Auditada)
+     ------------------------------------------------------------------ */
+  function loadLocalRoomChats(room) {
+    const clean = cleanRoom(room || currentRoom);
+    try {
+      const raw = localStorage.getItem(LS_CHAT_PREFIX + clean);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") return parsed;
+      }
+    } catch (e) {}
+    return {};
+  }
+
+  function saveLocalRoomChats(room, data) {
+    const clean = cleanRoom(room || currentRoom);
+    try {
+      localStorage.setItem(LS_CHAT_PREFIX + clean, JSON.stringify(data || {}));
+    } catch (e) {}
+  }
+
+  function normalizeChatList(rawObjOrArr) {
+    const list = [];
+    if (Array.isArray(rawObjOrArr)) {
+      rawObjOrArr.forEach(function (m) { if (m && typeof m === "object") list.push(m); });
+    } else if (rawObjOrArr && typeof rawObjOrArr === "object") {
+      Object.keys(rawObjOrArr).forEach(function (mid) {
+        const m = rawObjOrArr[mid];
+        if (m && typeof m === "object") list.push(Object.assign({ id: mid }, m));
+      });
+    }
+    return list
+      .filter(function (m) { return typeof m.txt === "string" && m.txt.trim().length > 0; })
+      .map(function (m) {
+        return {
+          id: String(m.id || ("C_" + (m.ts || 0))),
+          uid: String(m.uid || ""),
+          pid: String(m.pid || ""),
+          n: String(m.n || "Tripulante").slice(0, 28),
+          txt: String(m.txt || "").slice(0, CHAT_MAX_LEN),
+          ts: Number(m.ts) || 0
+        };
+      })
+      .sort(function (a, b) { return (a.ts - b.ts) || a.id.localeCompare(b.id); })
+      .slice(-CHAT_HISTORY_LIMIT);
+  }
+
+  function getCurrentClientSnap() {
+    if (role === "host" && state) return decorateForViewer(buildPublicBase(state, Date.now()), null);
+    const baseSnap = (fbCfg.dbUrl && remotePublicSnap && remotePublicSnap.sala === currentRoom)
+      ? normalizePublicSnap(remotePublicSnap)
+      : buildPublicBase(loadLocal(currentRoom), Date.now());
+    return decorateForViewer(baseSnap, myId);
+  }
+
+  function isChatAvailable() {
+    if (!fbCfg.dbUrl) return { ok: true, mode: "local", reason: "" };
+    if (!getEffectiveClientApiKey()) {
+      return {
+        ok: false,
+        mode: "firebase",
+        reason: "Chat da equipe indisponível neste link (peça ao professor o link da sala com chat)."
+      };
+    }
+    return { ok: true, mode: "firebase", reason: "" };
+  }
+
+  function canSendTeamChat(snap) {
+    const s = snap || getCurrentClientSnap();
+    const avail = isChatAvailable();
+    if (!avail.ok) return { ok: false, reason: avail.reason };
+    if (fbCfg.dbUrl && clientConnState === "offline") {
+      return { ok: false, reason: "Sem conexão — envio temporariamente indisponível." };
+    }
+    if (!s || !s.me || !CLAN_NAMES[s.me.cla]) {
+      return { ok: false, reason: "Conecte-se em uma equipe para usar o chat." };
+    }
+    if (s.status === "PAUSED_BOARD") {
+      return { ok: false, reason: "Partida pausada pelo professor — envio bloqueado." };
+    }
+    if (s.status === "VICTORY" || s.status === "DEFEAT") {
+      return { ok: false, reason: "Partida encerrada — histórico somente leitura." };
+    }
+    if (s.status === "PAINTBALL") {
+      return { ok: false, reason: "Chat pausado durante o bônus Paintball." };
+    }
+    if (s.status !== "LOBBY" && s.status !== "ACTIVE") {
+      return { ok: false, reason: "Envio indisponível neste estado da sala." };
+    }
+    return { ok: true, reason: "" };
+  }
+
+  function getTeamChatSnapshot() {
+    const snap = getCurrentClientSnap();
+    const avail = isChatAvailable();
+    const sendCheck = canSendTeamChat(snap);
+    const cdLeft = Math.max(0, CHAT_COOLDOWN_MS - (Date.now() - (chatCtx.lastSentAt || 0)));
+    return {
+      cla: chatCtx.cla || (snap && snap.me && snap.me.cla) || "",
+      claNome: CLAN_NAMES[chatCtx.cla || (snap && snap.me && snap.me.cla)] || "",
+      sessionId: chatCtx.sessionId || (snap && snap.chatSessionId) || "",
+      messages: chatCtx.messages.slice(),
+      unreadCount: chatCtx.open ? 0 : (chatCtx.unreadCount || 0),
+      open: !!chatCtx.open,
+      available: avail.ok,
+      mode: avail.mode,
+      canSend: sendCheck.ok,
+      lockReason: sendCheck.ok ? "" : sendCheck.reason,
+      sending: !!chatCtx.sending,
+      cooldownMs: cdLeft,
+      lastErr: chatCtx.lastErr || "",
+      myChatUid: fbCfg.dbUrl ? (clientAuth.uid || "") : (myId || "")
+    };
+  }
+
+  function notifyChatListeners() {
+    const snap = getTeamChatSnapshot();
+    chatCtx.listeners.forEach(function (fn) {
+      try { fn(snap); } catch (e) {}
+    });
+  }
+
+  function applyPulledChatMessages(msgs, myChatUid) {
+    const clean = normalizeChatList(msgs);
+    chatCtx.messages = clean;
+    if (chatCtx.open) {
+      if (clean.length) chatCtx.lastSeenTs = Math.max(chatCtx.lastSeenTs || 0, clean[clean.length - 1].ts || 0);
+      chatCtx.unreadCount = 0;
+    } else {
+      let unread = 0;
+      clean.forEach(function (m) {
+        if ((m.ts || 0) > (chatCtx.lastSeenTs || 0) && m.uid !== myChatUid) unread++;
+      });
+      chatCtx.unreadCount = unread;
+    }
+    notifyChatListeners();
+  }
+
+  async function pullTeamChatOnce() {
+    if (role !== "client" || !myId) return null;
+    const myGen = chatCtx.gen;
+    const snap = getCurrentClientSnap();
+    const nextCla = (snap && snap.me && CLAN_NAMES[snap.me.cla]) ? snap.me.cla : "";
+    const nextSid = (snap && snap.chatSessionId) ? String(snap.chatSessionId) : "";
+    if (!nextCla || !nextSid) {
+      chatCtx.messages = [];
+      chatCtx.unreadCount = 0;
+      notifyChatListeners();
+      return null;
+    }
+    if (chatCtx.cla !== nextCla || chatCtx.sessionId !== nextSid) {
+      chatCtx.cla = nextCla;
+      chatCtx.sessionId = nextSid;
+      chatCtx.messages = [];
+      chatCtx.unreadCount = 0;
+      chatCtx.lastSeenTs = 0;
+      chatCtx.lastErr = "";
+    }
+
+    if (!fbCfg.dbUrl) {
+      const store = loadLocalRoomChats(currentRoom);
+      const list = (store[nextSid] && store[nextSid][nextCla]) ? store[nextSid][nextCla] : [];
+      applyPulledChatMessages(list, myId);
+      return chatCtx.messages;
+    }
+
+    if (!getEffectiveClientApiKey()) {
+      notifyChatListeners();
+      return null;
+    }
+    if (chatCtx.pullInFlight) return null;
+    chatCtx.pullInFlight = true;
+    try {
+      const auth = await ensureClientAuth();
+      if (myGen !== chatCtx.gen || !myId) return null;
+      if (!auth || !auth.idToken || !auth.uid) {
+        chatCtx.lastErr = "Autenticando chat da equipe...";
+        notifyChatListeners();
+        return null;
+      }
+      const linkKey = currentRoom + ":" + nextSid + ":" + nextCla + ":" + auth.uid;
+      if (chatCtx.linkSentFor !== linkKey) {
+        chatCtx.linkSentFor = linkKey;
+        dispatch({ type: "LINK_CHAT_UID", alunoId: myId });
+      }
+      const url = trimSlash(fbCfg.dbUrl) + "/rooms/" + currentRoom + "/teamChats/" +
+        encodeURIComponent(nextSid) + "/" + encodeURIComponent(nextCla) +
+        '.json?orderBy=%22ts%22&limitToLast=' + CHAT_HISTORY_LIMIT + "&auth=" + encodeURIComponent(auth.idToken);
+      const r = await fetchWithTimeout(url, { cache: "no-store" }, 7000);
+      if (myGen !== chatCtx.gen || !myId) return null;
+      if (r.ok) {
+        const data = await r.json();
+        chatCtx.lastErr = "";
+        applyPulledChatMessages(data, auth.uid);
+        return chatCtx.messages;
+      }
+      if (r.status === 401 || r.status === 403) {
+        // Telão ainda pode estar processando memberClans após entrada/troca de equipe
+        chatCtx.linkSentFor = "";
+        chatCtx.lastErr = "Sincronizando permissão da equipe com o Telão...";
+        notifyChatListeners();
+      }
+      return null;
+    } catch (e) {
+      return null;
+    } finally {
+      chatCtx.pullInFlight = false;
+    }
+  }
+
+  function rescheduleTeamChatPoll() {
+    if (chatCtx.timer) { clearInterval(chatCtx.timer); chatCtx.timer = null; }
+    if (role !== "client" || !myId || !chatCtx.listeners.length) return;
+    if (!fbCfg.dbUrl) return; // Modo local usa BroadcastChannel + pull direto
+    const ms = chatCtx.open ? CHAT_POLL_OPEN_MS : CHAT_POLL_CLOSED_MS;
+    chatCtx.timer = setInterval(pullTeamChatOnce, ms);
+  }
+
+  function startTeamChatSync(onChatUpdate) {
+    if (onChatUpdate && chatCtx.listeners.indexOf(onChatUpdate) === -1) {
+      chatCtx.listeners.push(onChatUpdate);
+    }
+    rescheduleTeamChatPoll();
+    pullTeamChatOnce();
+    notifyChatListeners();
+  }
+
+  function stopTeamChatSync() {
+    chatCtx.gen++;
+    if (chatCtx.timer) { clearInterval(chatCtx.timer); chatCtx.timer = null; }
+    chatCtx.cla = "";
+    chatCtx.sessionId = "";
+    chatCtx.messages = [];
+    chatCtx.unreadCount = 0;
+    chatCtx.open = false;
+    chatCtx.lastSeenTs = 0;
+    chatCtx.sending = false;
+    chatCtx.lastErr = "";
+    chatCtx.linkSentFor = "";
+    chatCtx.pullInFlight = false;
+    chatCtx.listeners = [];
+  }
+
+  function setTeamChatOpen(isOpen) {
+    const nextOpen = !!isOpen;
+    if (chatCtx.open === nextOpen) return;
+    chatCtx.open = nextOpen;
+    if (nextOpen) {
+      if (chatCtx.messages.length) {
+        chatCtx.lastSeenTs = Math.max(chatCtx.lastSeenTs || 0, chatCtx.messages[chatCtx.messages.length - 1].ts || 0);
+      } else {
+        chatCtx.lastSeenTs = Date.now();
+      }
+      chatCtx.unreadCount = 0;
+      pullTeamChatOnce();
+    }
+    rescheduleTeamChatPoll();
+    notifyChatListeners();
+  }
+
+  async function sendTeamChatMessage(rawText) {
+    if (role !== "client" || !myId) {
+      return { ok: false, erro: "Apenas alunos conectados podem enviar mensagens." };
+    }
+    const cleanTxt = String(rawText || "").replace(/[\u0000-\u001F\u007F]/g, " ").replace(/\s+/g, " ").trim();
+    if (!cleanTxt) return { ok: false, erro: "Digite uma mensagem antes de enviar." };
+    if (cleanTxt.length > CHAT_MAX_LEN) {
+      return { ok: false, erro: "Limite máximo de " + CHAT_MAX_LEN + " caracteres." };
+    }
+    if (chatCtx.sending) return { ok: false, erro: "Envio em andamento..." };
+    const now = Date.now();
+    if (chatCtx.lastSentAt && (now - chatCtx.lastSentAt) < CHAT_COOLDOWN_MS) {
+      const waitSec = Math.ceil((CHAT_COOLDOWN_MS - (now - chatCtx.lastSentAt)) / 1000);
+      return { ok: false, rateLimited: true, erro: "Aguarde " + waitSec + "s antes de enviar outra mensagem." };
+    }
+
+    const snap = getCurrentClientSnap();
+    const check = canSendTeamChat(snap);
+    if (!check.ok) return { ok: false, erro: check.reason };
+
+    const cla = snap.me.cla;
+    const sessionId = snap.chatSessionId;
+    const senderName = String(snap.me.n || "Tripulante").slice(0, 26);
+
+    // Modo Local / Preview Offline (valida autoridade no estado local da sala!)
+    if (!fbCfg.dbUrl) {
+      const authSt = loadLocal(currentRoom);
+      const authPlayer = authSt && authSt.players && authSt.players[myId];
+      if (!authPlayer || authPlayer.cla !== cla) {
+        return { ok: false, erro: "Permissão negada: equipe divergente do servidor." };
+      }
+      if (authSt.status !== "LOBBY" && authSt.status !== "ACTIVE") {
+        return { ok: false, erro: "Envio bloqueado neste estado da partida." };
+      }
+      const prevRate = Number(localChatRates[myId]) || 0;
+      if (prevRate && (now - prevRate) < 2000) {
+        return { ok: false, rateLimited: true, erro: "Aguarde alguns segundos antes de enviar novamente." };
+      }
+      localChatRates[myId] = now;
+      const msgId = "C_" + now + "_" + Math.random().toString(36).slice(2, 7);
+      const msg = {
+        id: msgId,
+        uid: myId,
+        pid: myId,
+        n: String(authPlayer.n || senderName).slice(0, 26),
+        txt: cleanTxt,
+        ts: now
+      };
+      const store = loadLocalRoomChats(currentRoom);
+      const sid = authSt.chatSessionId || sessionId;
+      if (!store[sid]) store[sid] = {};
+      if (!Array.isArray(store[sid][cla])) store[sid][cla] = [];
+      store[sid][cla].push(msg);
+      if (store[sid][cla].length > CHAT_HISTORY_LIMIT) {
+        store[sid][cla] = store[sid][cla].slice(-CHAT_HISTORY_LIMIT);
+      }
+      saveLocalRoomChats(currentRoom, store);
+      chatCtx.lastSentAt = now;
+      chatCtx.lastErr = "";
+      chatCtx.cla = cla;
+      chatCtx.sessionId = sid;
+      applyPulledChatMessages(store[sid][cla], myId);
+      if (bc) bc.postMessage({ kind: "TEAM_CHAT", sala: currentRoom, sessionId: sid, cla: cla });
+      return { ok: true, id: msgId, msg: msg };
+    }
+
+    // Modo Firebase: multi-path PATCH atômico (mensagem imutável + chatRate/$uid)
+    chatCtx.sending = true;
+    notifyChatListeners();
+    try {
+      const auth = await ensureClientAuth();
+      if (!auth || !auth.idToken || !auth.uid) {
+        return { ok: false, erro: "Não foi possível autenticar no chat. Tente novamente." };
+      }
+      const msgId = "C_" + now + "_" + Math.random().toString(36).slice(2, 7);
+      const patchBody = {};
+      patchBody["teamChats/" + sessionId + "/" + cla + "/" + msgId] = {
+        uid: auth.uid,
+        pid: myId,
+        n: senderName,
+        txt: cleanTxt,
+        ts: { ".sv": "timestamp" }
+      };
+      patchBody["chatRate/" + auth.uid] = { ".sv": "timestamp" };
+
+      const r = await fetchWithTimeout(trimSlash(fbCfg.dbUrl) + "/rooms/" + currentRoom + ".json?auth=" + encodeURIComponent(auth.idToken), {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patchBody)
+      }, 8000);
+      if (r.ok) {
+        chatCtx.lastSentAt = Date.now();
+        chatCtx.lastErr = "";
+        noteClientNetOk();
+        await pullTeamChatOnce();
+        return { ok: true, id: msgId };
+      }
+      if (r.status === 401 || r.status === 403) {
+        chatCtx.linkSentFor = "";
+        dispatch({ type: "LINK_CHAT_UID", alunoId: myId });
+        const errTxt = "Envio bloqueado pelo servidor (aguarde 2s, verifique se a partida está ativa ou se mudou de equipe).";
+        chatCtx.lastErr = errTxt;
+        return { ok: false, status: r.status, erro: errTxt };
+      }
+      noteClientNetFail();
+      return { ok: false, status: r.status, erro: "Falha ao enviar mensagem (HTTP " + r.status + ")." };
+    } catch (e) {
+      noteClientNetFail();
+      return { ok: false, erro: "Não foi possível enviar. Verifique a conexão e tente de novo." };
+    } finally {
+      chatCtx.sending = false;
+      notifyChatListeners();
+    }
+  }
+
+  async function readHostTeamChatRaw(targetRoom, sessionId, cla) {
+    if (!fbCfg.dbUrl || !fbCfg.apiKey) {
+      const store = loadLocalRoomChats(targetRoom);
+      const list = (store[sessionId] && store[sessionId][cla]) ? store[sessionId][cla] : [];
+      return { ok: true, messages: normalizeChatList(list) };
+    }
+    try {
+      let token = await ensureHostIdToken();
+      const url = trimSlash(fbCfg.dbUrl) + "/rooms/" + targetRoom + "/teamChats/" +
+        encodeURIComponent(sessionId) + "/" + encodeURIComponent(cla) +
+        '.json?orderBy=%22ts%22&limitToLast=' + CHAT_HISTORY_LIMIT + "&auth=" + encodeURIComponent(token);
+      let r = await fetchWithTimeout(url, { cache: "no-store" }, 8000);
+      if (r.status === 401 || r.status === 403) {
+        token = await recoverHostAuth(targetRoom, token);
+        r = await fetchWithTimeout(trimSlash(fbCfg.dbUrl) + "/rooms/" + targetRoom + "/teamChats/" +
+          encodeURIComponent(sessionId) + "/" + encodeURIComponent(cla) +
+          '.json?orderBy=%22ts%22&limitToLast=' + CHAT_HISTORY_LIMIT + "&auth=" + encodeURIComponent(token), { cache: "no-store" }, 8000);
+      }
+      if (!r.ok) return { ok: false, erro: "Não foi possível ler a conversa (HTTP " + r.status + ")." };
+      const data = await r.json();
+      return { ok: true, messages: normalizeChatList(data) };
+    } catch (e) {
+      return { ok: false, erro: "Falha de rede ao consultar conversa." };
+    }
+  }
+
+  async function openTeacherChatAudit(room, cla, profIdent) {
+    if (role !== "host") return { ok: false, erro: "Supervisão de chat disponível apenas no Telão do Professor." };
+    const targetRoom = cleanRoom(room || currentRoom);
+    if (!CLAN_NAMES[cla]) return { ok: false, erro: "Equipe inválida." };
+    const cleanProf = String(profIdent || "").replace(/[\u0000-\u001F\u007F]/g, " ").trim().slice(0, 48);
+    if (cleanProf.length < 2) return { ok: false, erro: "Informe a identificação do professor (mínimo 2 caracteres)." };
+
+    const st = (state && state.sala === targetRoom) ? state : loadLocal(targetRoom);
+    normalizeState(st);
+    const now = Date.now();
+    const logId = "AUD_" + now + "_" + Math.random().toString(36).slice(2, 7);
+    const hostUidNow = (fbCfg.dbUrl && fbCfg.apiKey) ? (hostAuth.uid || "HOST_PENDING") : "HOST_LOCAL";
+    const auditEntry = {
+      id: logId,
+      sala: st.sala,
+      chatSessionId: st.chatSessionId,
+      cla: cla,
+      claNome: CLAN_NAMES[cla],
+      profIdent: cleanProf,
+      profUid: hostUidNow,
+      openedAt: now,
+      isoTime: new Date(now).toISOString()
+    };
+
+    if (fbCfg.dbUrl && fbCfg.apiKey) {
+      try {
+        let token = await ensureHostIdToken();
+        auditEntry.profUid = hostAuth.uid || hostUidNow;
+        const payload = {
+          sala: auditEntry.sala,
+          chatSessionId: auditEntry.chatSessionId,
+          cla: auditEntry.cla,
+          claNome: auditEntry.claNome,
+          profIdent: auditEntry.profIdent,
+          profUid: auditEntry.profUid,
+          openedAt: { ".sv": "timestamp" }
+        };
+        let ra = await fetchWithTimeout(trimSlash(fbCfg.dbUrl) + "/rooms/" + targetRoom + "/chatAudit/" + logId + ".json?auth=" + encodeURIComponent(token), {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        }, 8000);
+        if (ra.status === 401 || ra.status === 403) {
+          token = await recoverHostAuth(targetRoom, token);
+          payload.profUid = hostAuth.uid || auditEntry.profUid;
+          auditEntry.profUid = payload.profUid;
+          ra = await fetchWithTimeout(trimSlash(fbCfg.dbUrl) + "/rooms/" + targetRoom + "/chatAudit/" + logId + ".json?auth=" + encodeURIComponent(token), {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload)
+          }, 8000);
+        }
+        if (!ra.ok) {
+          return { ok: false, erro: "Falha ao gravar registro de auditoria no Firebase (HTTP " + ra.status + "). Consulta bloqueada." };
+        }
+      } catch (e) {
+        return { ok: false, erro: "Sem conexão para registrar auditoria no Firebase. Consulta bloqueada." };
+      }
+    }
+
+    st.chatAudit.push(auditEntry);
+    if (st.chatAudit.length > 500) st.chatAudit = st.chatAudit.slice(-500);
+    saveLocal(st);
+    hostDirtyPrivate = true;
+    hostAuditedClans[st.chatSessionId + ":" + cla] = true;
+
+    const readRes = await readHostTeamChatRaw(targetRoom, st.chatSessionId, cla);
+    if (!readRes.ok) return readRes;
+    return {
+      ok: true,
+      sala: st.sala,
+      sessionId: st.chatSessionId,
+      cla: cla,
+      claNome: CLAN_NAMES[cla],
+      auditEntry: auditEntry,
+      messages: readRes.messages
+    };
+  }
+
+  async function refreshTeacherChatReadOnly(room, cla) {
+    if (role !== "host") return { ok: false, erro: "Supervisão de chat disponível apenas no Telão do Professor." };
+    const targetRoom = cleanRoom(room || currentRoom);
+    if (!CLAN_NAMES[cla]) return { ok: false, erro: "Equipe inválida." };
+    const st = (state && state.sala === targetRoom) ? state : loadLocal(targetRoom);
+    normalizeState(st);
+    if (!hostAuditedClans[st.chatSessionId + ":" + cla]) {
+      return { ok: false, erro: "Registre o acesso administrativo antes de consultar esta conversa." };
+    }
+    return readHostTeamChatRaw(targetRoom, st.chatSessionId, cla);
+  }
+
+  function getChatAuditLog(room) {
+    if (role !== "host") return [];
+    const targetRoom = cleanRoom(room || currentRoom);
+    const st = (state && state.sala === targetRoom) ? state : loadLocal(targetRoom);
+    if (!st || !Array.isArray(st.chatAudit)) return [];
+    return st.chatAudit.slice().reverse();
+  }
+
+  function exportChatAuditCsv(room) {
+    if (role !== "host") return { ok: false, erro: "Log de auditoria disponível apenas no Telão." };
+    const targetRoom = cleanRoom(room || currentRoom);
+    const entries = getChatAuditLog(targetRoom);
+    const rows = [["Sala", "SessaoChat", "Horario", "Equipe", "Professor", "HostUid"]];
+    entries.forEach(function (e) {
+      const dt = new Date(Number(e.openedAt) || 0);
+      const pad2 = function (n) { return String(n).padStart(2, "0"); };
+      const ts = isNaN(dt.getTime()) ? "" : (pad2(dt.getDate()) + "/" + pad2(dt.getMonth() + 1) + "/" + dt.getFullYear() + " " + pad2(dt.getHours()) + ":" + pad2(dt.getMinutes()) + ":" + pad2(dt.getSeconds()));
+      rows.push([e.sala || targetRoom, e.chatSessionId || "", ts, e.claNome || e.cla || "", e.profIdent || "", e.profUid || ""]);
+    });
+    const csvTxt = rows.map(function (r) {
+      return r.map(function (c) { return '"' + String(c).replace(/"/g, '""') + '"'; }).join(",");
+    }).join("\n");
+    const filename = "Log_Chat_Auditoria_" + targetRoom + ".csv";
+    if (typeof document !== "undefined" && typeof Blob !== "undefined" && typeof URL !== "undefined" && URL.createObjectURL) {
+      const blob = new Blob(["\uFEFF" + csvTxt], { type: "text/csv;charset=utf-8;" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    }
+    return { ok: true, filename: filename, csv: csvTxt, count: entries.length };
+  }
+
+  function buildStudentJoinUrl(room, baseHref) {
+    const targetRoom = cleanRoom(room || currentRoom);
+    let base = String(baseHref || "").trim();
+    if (!base && typeof window !== "undefined" && window.location) {
+      base = window.location.origin + window.location.pathname.replace(/telao(_local)?\.html$/i, "index.html");
+    }
+    if (!base) base = "index.html";
+    const cleanBase = base.split("?")[0].split("#")[0];
+    const params = ["sala=" + encodeURIComponent(targetRoom)];
+    const k = getEffectiveClientApiKey();
+    if (k) params.push("k=" + encodeURIComponent(k));
+    return cleanBase + "?" + params.join("&");
+  }
+
   function getHostRevealedCases() {
     if (role !== "host" || !state || !Array.isArray(state.revealedCases)) return [];
     const hideSaboteur = !!(state.rules && state.rules.ocultarSabotadorTelao);
@@ -3194,6 +3986,21 @@ const OverpassNet = (function () {
     getHostOnlineStats: getHostOnlineStats,
     getHostOfflinePlayers: getHostOfflinePlayers,
     getHostRevealedCases: getHostRevealedCases,
+    isChatAvailable: isChatAvailable,
+    canSendTeamChat: canSendTeamChat,
+    getTeamChatSnapshot: getTeamChatSnapshot,
+    startTeamChatSync: startTeamChatSync,
+    stopTeamChatSync: stopTeamChatSync,
+    setTeamChatOpen: setTeamChatOpen,
+    sendTeamChatMessage: sendTeamChatMessage,
+    pullTeamChatOnce: pullTeamChatOnce,
+    openTeacherChatAudit: openTeacherChatAudit,
+    refreshTeacherChatReadOnly: refreshTeacherChatReadOnly,
+    getChatAuditLog: getChatAuditLog,
+    exportChatAuditCsv: exportChatAuditCsv,
+    buildStudentJoinUrl: buildStudentJoinUrl,
+    CHAT_MAX_LEN: CHAT_MAX_LEN,
+    CHAT_HISTORY_LIMIT: CHAT_HISTORY_LIMIT,
     RULE_PRESETS: RULE_PRESETS,
     BADGE_CATALOG: BADGE_CATALOG,
     exportCsv: exportCsv,

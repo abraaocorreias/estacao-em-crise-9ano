@@ -9,7 +9,7 @@
     "rooms": {
       "$sala": {
         "hostAuth": {
-          ".read": "auth != null",
+          ".read": false,
           ".write": "auth != null && (!data.exists() || data.child('pinHash').val() === newData.child('pinHash').val())",
           ".validate": "newData.hasChildren(['uid', 'pinHash']) && newData.child('uid').val() === auth.uid"
         },
@@ -31,8 +31,41 @@
           ".read": "auth != null && auth.uid === root.child('rooms').child($sala).child('hostAuth').child('uid').val()",
           "$alunoId": {
             "$msgId": {
-              ".write": "(auth != null && auth.uid === root.child('rooms').child($sala).child('hostAuth').child('uid').val()) || (!data.exists() && newData.hasChildren(['ck', 'type', 'ts']) && newData.child('ck').val() === root.child('rooms').child($sala).child('claims').child($alunoId).val())"
+              ".write": "(auth != null && auth.uid === root.child('rooms').child($sala).child('hostAuth').child('uid').val()) || (!data.exists() && newData.hasChildren(['ck', 'type', 'ts']) && newData.child('ck').val() === root.child('rooms').child($sala).child('claims').child($alunoId).val() && (!newData.hasChild('authUid') || (auth != null && newData.child('authUid').val() === auth.uid)))"
             }
+          }
+        },
+        "memberClans": {
+          ".read": "auth != null && auth.uid === root.child('rooms').child($sala).child('hostAuth').child('uid').val()",
+          ".write": "auth != null && auth.uid === root.child('rooms').child($sala).child('hostAuth').child('uid').val()",
+          "$uid": {
+            ".read": "auth != null && auth.uid === $uid",
+            ".validate": "newData.hasChildren(['cla', 'n', 'pid']) && (newData.child('cla').val() === 'VORTICE' || newData.child('cla').val() === 'ECLIPSE' || newData.child('cla').val() === 'FORJA' || newData.child('cla').val() === 'RAIJIN') && newData.child('n').isString() && newData.child('n').val().length >= 1 && newData.child('n').val().length <= 28 && newData.child('pid').isString()"
+          }
+        },
+        "chatRate": {
+          "$uid": {
+            ".read": false,
+            ".write": "auth != null && auth.uid === $uid && root.child('rooms').child($sala).child('memberClans').child(auth.uid).exists() && newData.val() === now && (!data.exists() || (now - data.val()) >= 2000)"
+          }
+        },
+        "teamChats": {
+          "$sessionId": {
+            "$cla": {
+              ".indexOn": ["ts"],
+              ".read": "auth != null && ($cla === 'VORTICE' || $cla === 'ECLIPSE' || $cla === 'FORJA' || $cla === 'RAIJIN') && (auth.uid === root.child('rooms').child($sala).child('hostAuth').child('uid').val() || root.child('rooms').child($sala).child('memberClans').child(auth.uid).child('cla').val() === $cla)",
+              "$msgId": {
+                ".write": "auth != null && !data.exists() && ($cla === 'VORTICE' || $cla === 'ECLIPSE' || $cla === 'FORJA' || $cla === 'RAIJIN') && $sessionId === root.child('rooms').child($sala).child('public').child('chatSessionId').val() && root.child('rooms').child($sala).child('memberClans').child(auth.uid).child('cla').val() === $cla && (root.child('rooms').child($sala).child('public').child('status').val() === 'LOBBY' || root.child('rooms').child($sala).child('public').child('status').val() === 'ACTIVE') && newData.parent().parent().parent().parent().child('chatRate').child(auth.uid).val() === now && (!root.child('rooms').child($sala).child('chatRate').child(auth.uid).exists() || (now - root.child('rooms').child($sala).child('chatRate').child(auth.uid).val()) >= 2000)",
+                ".validate": "newData.hasChildren(['uid', 'n', 'txt', 'ts']) && newData.child('uid').val() === auth.uid && newData.child('n').val() === root.child('rooms').child($sala).child('memberClans').child(auth.uid).child('n').val() && newData.child('txt').isString() && newData.child('txt').val().length >= 1 && newData.child('txt').val().length <= 250 && newData.child('ts').val() === now && !newData.hasChild('html')"
+              }
+            }
+          }
+        },
+        "chatAudit": {
+          ".read": "auth != null && auth.uid === root.child('rooms').child($sala).child('hostAuth').child('uid').val()",
+          "$logId": {
+            ".write": "auth != null && !data.exists() && auth.uid === root.child('rooms').child($sala).child('hostAuth').child('uid').val()",
+            ".validate": "newData.hasChildren(['cla', 'profIdent', 'profUid', 'openedAt']) && newData.child('profUid').val() === auth.uid && newData.child('profIdent').isString() && newData.child('profIdent').val().length >= 2 && newData.child('profIdent').val().length <= 48 && newData.child('openedAt').val() === now"
           }
         }
       }

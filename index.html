@@ -134,6 +134,7 @@
               <span id="hudPts">0</span> · <span id="hudSabBadge" style="color:var(--magenta); font-size:12.5px;">0/2 Tasks</span>
             </div>
           </div>
+          <button id="btnTeamChat" type="button" class="btn btn-sm team-chat-btn" title="Chat privado da sua equipe">💬 Equipe <span id="chatUnreadBadge" class="chat-unread-pill" style="display:none;">0</span></button>
           <button id="btnToggle3D" class="btn btn-sm btn-primary">3D: ON</button>
           <button id="btnSfx" class="btn btn-sm" title="Apenas sons de impacto/reação (sem música)">SFX: ON</button>
           <button id="btnLeave" class="btn btn-sm">Sair</button>
@@ -183,6 +184,29 @@
       </div>
     </section>
   </div>
+
+  <!-- GAVETA COMPACTA DE CHAT PRIVADO DA EQUIPE (ANCORADA NO CANTO INFERIOR DIREITO — NÃO COBRE QUESTÕES) -->
+  <aside id="teamChatDrawer" class="team-chat-drawer" style="display:none;" role="dialog" aria-label="Chat privado da equipe">
+    <div id="teamChatHeader" class="team-chat-header">
+      <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+        <span id="teamChatClanIcon" style="width:22px; height:22px; flex-shrink:0;"></span>
+        <div style="min-width:0;">
+          <div id="teamChatTitle" style="font-size:13px; font-weight:800; line-height:1.2; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Chat da Equipe</div>
+          <div style="font-size:10.5px; color:var(--ink-muted);">🔒 Privado · últimas 50 mensagens</div>
+        </div>
+      </div>
+      <button type="button" id="btnCloseTeamChat" class="btn btn-sm" style="padding:3px 8px;" aria-label="Fechar chat">✕</button>
+    </div>
+    <div id="teamChatMessages" class="team-chat-messages" aria-live="polite"></div>
+    <div id="teamChatStatus" class="team-chat-status" style="display:none;"></div>
+    <form id="teamChatForm" class="team-chat-form" autocomplete="off">
+      <input id="inpTeamChat" class="input-neon team-chat-input" type="text" maxlength="250" placeholder="Mensagem privada para sua equipe..." aria-label="Mensagem para sua equipe">
+      <div class="team-chat-foot">
+        <span id="teamChatCount" class="tabular" style="font-size:10.5px; color:var(--ink-muted);">0 / 250</span>
+        <button type="submit" id="btnSendTeamChat" class="btn btn-primary btn-sm">Enviar</button>
+      </div>
+    </form>
+  </aside>
 
   <!-- MODAL DE INVESTIGAÇÃO DETETIVE (DESCOBRIR QUEM SABOTOU A EQUIPE!) -->
   <div id="modalForensic" class="overlay-backdrop" style="display:none;">
@@ -489,6 +513,7 @@
         stApp.lastRejoinAt = reclaimTargetId ? (Date.now() + 4000) : Date.now();
 
         OverpassNet.initClient(stApp.profile.sala, stApp.profile.alunoId, onSnapshot);
+        if (OverpassNet.startTeamChatSync) OverpassNet.startTeamChatSync(renderTeamChat);
         if (reclaimTargetId) {
           OverpassNet.dispatch({
             type: "RECLAIM_PLAYER",
@@ -590,6 +615,7 @@
         stApp.profile.alunoId = "OP_" + Math.random().toString(36).slice(2, 9).toUpperCase();
         try { localStorage.setItem(STORAGE_KEY, JSON.stringify(stApp.profile)); } catch (e) {}
         OverpassNet.initClient(stApp.profile.sala, stApp.profile.alunoId, onSnapshot);
+        if (OverpassNet.startTeamChatSync) OverpassNet.startTeamChatSync(renderTeamChat);
         OverpassNet.dispatch({
           type: "RECLAIM_PLAYER",
           alunoId: stApp.profile.alunoId,
@@ -675,6 +701,9 @@
 
         if (stApp.profile && snap.reclaimRejects && snap.reclaimRejects[stApp.profile.alunoId]) {
           Overpass3D.unmount(); Paintball3D.unmount(); stApp.paintActive = false;
+          if (OverpassNet.stopTeamChatSync) OverpassNet.stopTeamChatSync();
+          const cd1 = document.getElementById("teamChatDrawer");
+          if (cd1) cd1.style.display = "none";
           document.getElementById("screenGame").style.display = "none";
           document.getElementById("screenEntry").style.display = "flex";
           document.getElementById("entryErr").textContent = snap.reclaimRejects[stApp.profile.alunoId].erro || "Esse nome está em uso agora. Se é você em outro aparelho, peça ao professor para liberar.";
@@ -683,6 +712,9 @@
 
         if (stApp.profile && snap.supersededIds && snap.supersededIds[stApp.profile.alunoId]) {
           Overpass3D.unmount(); Paintball3D.unmount(); stApp.paintActive = false;
+          if (OverpassNet.stopTeamChatSync) OverpassNet.stopTeamChatSync();
+          const cd2 = document.getElementById("teamChatDrawer");
+          if (cd2) cd2.style.display = "none";
           const stg = document.getElementById("mainStage");
           if (stg) {
             stg.innerHTML = `<div class="feedback-box err" style="margin:12px 0;">
@@ -744,6 +776,13 @@
         renderTopHud(snap);
         renderSideTactical(snap);
         renderForensicAlert(snap);
+        if (OverpassNet.getTeamChatSnapshot) {
+          const prevChatSnap = OverpassNet.getTeamChatSnapshot();
+          if (snap.me && (prevChatSnap.cla !== snap.me.cla || prevChatSnap.sessionId !== snap.chatSessionId)) {
+            if (OverpassNet.pullTeamChatOnce) OverpassNet.pullTeamChatOnce();
+          }
+          renderTeamChat(OverpassNet.getTeamChatSnapshot());
+        }
 
         if (snap.status === "LOBBY") {
           Overpass3D.unmount(); Paintball3D.unmount(); stApp.paintActive = false;
@@ -1501,6 +1540,8 @@
         if (btn) btn.onclick = nextNow;
         stApp.pendingKeyFn = function (e) {
           if (typeof isModalOverlayOpen === "function" && isModalOverlayOpen()) return;
+          const tag = (e.target && e.target.tagName) || "";
+          if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target && e.target.isContentEditable)) return;
           if ((e.code === "Enter" || (e.code === "Space" && Date.now() - tAns > 450)) && Date.now() >= stApp.cooldownUntil) {
             e.preventDefault();
             nextNow();
@@ -2191,6 +2232,10 @@
         if (mf) mf.style.display = "none";
         const mt = document.getElementById("modalTutorial");
         if (mt) mt.style.display = "none";
+        const cd = document.getElementById("teamChatDrawer");
+        if (cd) cd.style.display = "none";
+        const cu = document.getElementById("chatUnreadBadge");
+        if (cu) { cu.style.display = "none"; cu.textContent = "0"; }
         document.getElementById("screenGame").style.display = "none";
         document.getElementById("screenEntry").style.display = "flex";
         stApp.lobbyCustomOpen = false;
@@ -2200,6 +2245,159 @@
       document.getElementById("btnCloseForensic").onclick = function () {
         document.getElementById("modalForensic").style.display = "none";
       };
+
+      /* ------------------------------------------------------------------
+         CHAT PRIVADO DA EQUIPE (Gaveta compacta — texto puro <= 250 chars)
+         ------------------------------------------------------------------ */
+      let prevChatRenderSig = "";
+      function fmtChatTime(ts) {
+        const d = new Date(Number(ts) || 0);
+        if (isNaN(d.getTime()) || !ts) return "";
+        return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+      }
+
+      function renderTeamChat(chatSnap) {
+        const cs = chatSnap || (OverpassNet.getTeamChatSnapshot ? OverpassNet.getTeamChatSnapshot() : null);
+        if (!cs) return;
+        const btn = document.getElementById("btnTeamChat");
+        const badge = document.getElementById("chatUnreadBadge");
+        const drawer = document.getElementById("teamChatDrawer");
+        if (!btn || !drawer) return;
+
+        const cInfo = (cs.cla && OVERPASS_CLANS[cs.cla]) ? OVERPASS_CLANS[cs.cla] : null;
+        if (badge) {
+          const unread = Number(cs.unreadCount) || 0;
+          if (unread > 0 && !cs.open) {
+            badge.style.display = "inline-flex";
+            badge.textContent = unread > 9 ? "9+" : String(unread);
+          } else {
+            badge.style.display = "none";
+            badge.textContent = "0";
+          }
+        }
+        btn.classList.toggle("active", !!cs.open);
+        drawer.style.display = cs.open ? "flex" : "none";
+        if (!cs.open) return;
+
+        const hdr = document.getElementById("teamChatHeader");
+        const iconEl = document.getElementById("teamChatClanIcon");
+        const titleEl = document.getElementById("teamChatTitle");
+        if (cInfo) {
+          if (hdr) hdr.style.borderLeftColor = cInfo.cor;
+          if (iconEl) iconEl.innerHTML = getClanBadgeSvg(cInfo.id, 22);
+          if (titleEl) {
+            titleEl.textContent = "Chat · Equipe " + cInfo.nome;
+            titleEl.style.color = cInfo.cor;
+          }
+        } else {
+          if (titleEl) titleEl.textContent = "Chat da Equipe";
+        }
+
+        const listEl = document.getElementById("teamChatMessages");
+        const msgs = Array.isArray(cs.messages) ? cs.messages : [];
+        const sig = cs.cla + "|" + cs.sessionId + "|" + msgs.length + "|" + (msgs.length ? msgs[msgs.length - 1].id + ":" + msgs[msgs.length - 1].ts : "");
+        if (listEl && sig !== prevChatRenderSig) {
+          const nearBottom = (listEl.scrollHeight - listEl.scrollTop - listEl.clientHeight) < 48;
+          prevChatRenderSig = sig;
+          const pubPlayers = (stApp.snap && stApp.snap.publicPlayers) || {};
+          const myPid = stApp.profile && stApp.profile.alunoId;
+          if (!msgs.length) {
+            listEl.innerHTML = `<div class="team-chat-empty">Nenhuma mensagem na equipe ainda.<br>Use o chat para combinar estratégias com seus colegas.</div>`;
+          } else {
+            listEl.innerHTML = msgs.map(function (m) {
+              const isMe = (m.uid && cs.myChatUid && m.uid === cs.myChatUid) || (m.pid && myPid && m.pid === myPid);
+              const pObj = (m.pid && pubPlayers[m.pid]) || null;
+              const miniBean = pObj ? `<span style="width:20px; height:20px; flex-shrink:0;">${getClassAvatarSvg(pObj.cls, 20, pObj.custom)}</span>` : "";
+              return `<div class="chat-msg ${isMe ? "mine" : ""}">
+                <div class="chat-msg-meta">
+                  ${miniBean}
+                  <strong>${esc(m.n)}</strong>
+                  <span class="tabular" style="color:var(--ink-muted); font-size:10px;">${fmtChatTime(m.ts)}</span>
+                </div>
+                <div class="chat-msg-body">${esc(m.txt)}</div>
+              </div>`;
+            }).join("");
+          }
+          if (nearBottom || msgs.length <= 5) {
+            listEl.scrollTop = listEl.scrollHeight;
+          }
+        }
+
+        const statusEl = document.getElementById("teamChatStatus");
+        const inp = document.getElementById("inpTeamChat");
+        const sendBtn = document.getElementById("btnSendTeamChat");
+        const statusMsg = cs.lastErr || cs.lockReason || "";
+        if (statusEl) {
+          if (statusMsg) {
+            statusEl.style.display = "block";
+            statusEl.textContent = statusMsg;
+          } else {
+            statusEl.style.display = "none";
+            statusEl.textContent = "";
+          }
+        }
+        const disabled = !cs.canSend || cs.sending;
+        if (inp) inp.disabled = disabled;
+        if (sendBtn) {
+          sendBtn.disabled = disabled || !(inp && inp.value.trim().length > 0);
+          sendBtn.textContent = cs.sending ? "Enviando..." : "Enviar";
+        }
+      }
+
+      const btnTeamChatEl = document.getElementById("btnTeamChat");
+      const btnCloseChatEl = document.getElementById("btnCloseTeamChat");
+      const inpTeamChatEl = document.getElementById("inpTeamChat");
+      const formTeamChatEl = document.getElementById("teamChatForm");
+      const teamChatCountEl = document.getElementById("teamChatCount");
+
+      if (btnTeamChatEl) {
+        btnTeamChatEl.onclick = function () {
+          if (!OverpassNet.getTeamChatSnapshot || !OverpassNet.setTeamChatOpen) return;
+          const cur = OverpassNet.getTeamChatSnapshot();
+          OverpassNet.setTeamChatOpen(!cur.open);
+          if (!cur.open && inpTeamChatEl && !inpTeamChatEl.disabled) {
+            setTimeout(function () { inpTeamChatEl.focus(); }, 40);
+          }
+        };
+      }
+      if (btnCloseChatEl) {
+        btnCloseChatEl.onclick = function () {
+          if (OverpassNet.setTeamChatOpen) OverpassNet.setTeamChatOpen(false);
+        };
+      }
+      if (inpTeamChatEl) {
+        inpTeamChatEl.oninput = function () {
+          const len = inpTeamChatEl.value.length;
+          if (teamChatCountEl) teamChatCountEl.textContent = len + " / 250";
+          const sendBtn = document.getElementById("btnSendTeamChat");
+          const cs = OverpassNet.getTeamChatSnapshot ? OverpassNet.getTeamChatSnapshot() : null;
+          if (sendBtn && cs) sendBtn.disabled = !cs.canSend || cs.sending || inpTeamChatEl.value.trim().length === 0;
+        };
+        inpTeamChatEl.onkeydown = function (e) {
+          if (e.key === "Escape" && OverpassNet.setTeamChatOpen) {
+            OverpassNet.setTeamChatOpen(false);
+          }
+        };
+      }
+      if (formTeamChatEl) {
+        formTeamChatEl.onsubmit = function (e) {
+          e.preventDefault();
+          if (!inpTeamChatEl || !OverpassNet.sendTeamChatMessage) return;
+          const txt = inpTeamChatEl.value;
+          const statusEl = document.getElementById("teamChatStatus");
+          OverpassNet.sendTeamChatMessage(txt).then(function (res) {
+            if (res && res.ok) {
+              inpTeamChatEl.value = "";
+              if (teamChatCountEl) teamChatCountEl.textContent = "0 / 250";
+              if (statusEl) { statusEl.style.display = "none"; statusEl.textContent = ""; }
+              renderTeamChat(OverpassNet.getTeamChatSnapshot());
+            } else if (res && res.erro && statusEl) {
+              statusEl.style.display = "block";
+              statusEl.textContent = res.erro;
+            }
+          });
+        };
+      }
 
       setInterval(function () {
         if (stApp.snap && (stApp.snap.status === "ACTIVE" || stApp.snap.status === "PAINTBALL")) {
