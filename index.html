@@ -52,13 +52,20 @@
       </div>
 
       <div>
-        <div style="font-size:12px; font-weight:700; color:var(--ink-muted); margin-bottom:8px;">
-          CUSTOMIZE SEU TRAJE &amp; NAVE 3D
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px; flex-wrap:wrap;">
+          <div style="font-size:12px; font-weight:700; color:var(--ink-muted);">
+            PERSONALIZE SEU BONEQUINHO &amp; ACESSÓRIOS
+          </div>
+          <button type="button" id="btnRandomAvatar" class="btn btn-sm" style="padding:4px 10px; font-size:11.5px;">🎲 Aleatório</button>
         </div>
         <div class="custom-bar">
           <div>
-            <div style="font-size:11px; font-weight:700; color:var(--ink-muted);">VISOR NEON</div>
-            <div class="swatch-row" id="visorPicker"></div>
+            <div style="font-size:11px; font-weight:700; color:var(--ink-muted);">COR DO BONECO</div>
+            <div class="swatch-row" id="bodyPicker"></div>
+          </div>
+          <div>
+            <div style="font-size:11px; font-weight:700; color:var(--ink-muted);">ROSTINHO</div>
+            <div class="swatch-row" id="facePicker"></div>
           </div>
           <div>
             <div style="font-size:11px; font-weight:700; color:var(--ink-muted);">ACESSÓRIO</div>
@@ -94,7 +101,7 @@
     <section id="screenGame" style="display:none; flex-direction:column; gap:12px;">
       <header class="panel hud-top">
         <div style="display:flex; align-items:center; gap:10px;">
-          <div id="hudAvatar" style="width:44px; height:44px;"></div>
+          <div id="hudAvatar" style="width:46px; height:46px; flex-shrink:0;"></div>
           <div>
             <div style="font-weight:800; font-size:15px;" id="hudName">Tripulante</div>
             <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:2px;">
@@ -238,7 +245,8 @@
         profile: null,
         sala: (params.get("sala") || "9A").toUpperCase(),
         classe: "STRIKER",
-        custom: { visor: "cyan", hat: "visor", trail: "plasma" },
+        custom: { body: "pink", visor: "pink", face: "happy", hat: "crown", trail: "plasma" },
+        lobbyCustomOpen: false,
         use3D: true,
         snap: null,
         currentQ: null,
@@ -296,19 +304,46 @@
         if (!box) return;
         const nome = (document.getElementById("inpNome").value || "").trim() || "Novo Tripulante";
         const clsInfo = OVERPASS_CLASSES[stApp.classe] || OVERPASS_CLASSES.STRIKER;
-        const visorObj = (OVERPASS_AVATAR_CUSTOM.visors || []).find(function (v) { return v.id === stApp.custom.visor; }) || { nome: "Ciano", cor: "#00F0FF" };
-        const hatObj = (OVERPASS_AVATAR_CUSTOM.hats || []).find(function (h) { return h.id === stApp.custom.hat; }) || { nome: "Visor Cyber" };
+        const norm = (typeof normalizeAvatarCustom === "function")
+          ? normalizeAvatarCustom(stApp.custom, stApp.classe)
+          : stApp.custom;
+        const bodyObj = (OVERPASS_AVATAR_CUSTOM.bodies || OVERPASS_AVATAR_CUSTOM.visors || []).find(function (v) { return v.id === norm.body; }) || { nome: "Chiclete", cor: "#FF4FA3" };
+        const faceObj = (OVERPASS_AVATAR_CUSTOM.faces || []).find(function (f) { return f.id === norm.face; }) || { nome: "😊 Feliz" };
+        const hatObj = (OVERPASS_AVATAR_CUSTOM.hats || []).find(function (h) { return h.id === norm.hat; }) || { nome: "👑 Coroa" };
+        const trailObj = (OVERPASS_AVATAR_CUSTOM.trails || []).find(function (t) { return t.id === norm.trail; }) || { nome: "🫧 Bolhas" };
         box.innerHTML = `
-          <div style="width:52px; height:52px; flex-shrink:0;">${getClassAvatarSvg(stApp.classe, 52)}</div>
+          <div class="bean-preview-stage" style="width:76px; height:76px; flex-shrink:0;">
+            ${getBeanAvatarSvg(norm, 76, { classId: stApp.classe })}
+          </div>
           <div style="min-width:0;">
-            <div style="font-size:10px; font-weight:800; letter-spacing:0.08em; color:var(--ink-muted);">PRÉVIA DO OPERADOR</div>
-            <div style="font-weight:800; font-size:14.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(nome)}</div>
+            <div style="font-size:10px; font-weight:800; letter-spacing:0.08em; color:var(--ink-muted);">SEU BONEQUINHO</div>
+            <div style="font-weight:800; font-size:15px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(nome)}</div>
             <div style="font-size:11.5px; color:${clsInfo.cor}; font-weight:700;">${esc(clsInfo.nome)} · ${esc(stApp.sala)}</div>
-            <div style="font-size:11px; color:var(--ink-muted); margin-top:2px;">
-              <span class="operator-visor-dot" style="background:${visorObj.cor};"></span>${esc(visorObj.nome)} · ${esc(hatObj.nome)}
+            <div style="font-size:11px; color:var(--ink-muted); margin-top:3px; line-height:1.35;">
+              <span class="operator-visor-dot" style="background:${bodyObj.cor};"></span>${esc(bodyObj.nome)} · ${esc(faceObj.nome)}<br>
+              ${esc(hatObj.nome)} · ${esc(trailObj.nome)}
             </div>
           </div>
         `;
+      }
+
+      function syncEntryPickerActive() {
+        const norm = (typeof normalizeAvatarCustom === "function")
+          ? normalizeAvatarCustom(stApp.custom, stApp.classe)
+          : stApp.custom;
+        stApp.custom = Object.assign({}, norm);
+        document.querySelectorAll("#bodyPicker .swatch-btn").forEach(function (x) {
+          x.classList.toggle("active", x.getAttribute("data-b") === stApp.custom.body);
+        });
+        document.querySelectorAll("#facePicker .mini-pill").forEach(function (x) {
+          x.classList.toggle("active", x.getAttribute("data-f") === stApp.custom.face);
+        });
+        document.querySelectorAll("#hatPicker .mini-pill").forEach(function (x) {
+          x.classList.toggle("active", x.getAttribute("data-h") === stApp.custom.hat);
+        });
+        document.querySelectorAll("#trailPicker .mini-pill").forEach(function (x) {
+          x.classList.toggle("active", x.getAttribute("data-t") === stApp.custom.trail);
+        });
       }
 
       function initEntry() {
@@ -318,10 +353,17 @@
             document.getElementById("inpNome").value = sv.nome || "";
             stApp.sala = params.get("sala") ? stApp.sala : (sv.sala || "9A");
             stApp.classe = sv.classe || "STRIKER";
-            if (sv.custom) stApp.custom = Object.assign({}, stApp.custom, sv.custom);
+            if (sv.custom) {
+              stApp.custom = (typeof normalizeAvatarCustom === "function")
+                ? normalizeAvatarCustom(sv.custom, stApp.classe)
+                : Object.assign({}, stApp.custom, sv.custom);
+            }
             document.getElementById("chkAee").checked = !!sv.modoAee;
           }
         } catch (e) {}
+        if (typeof normalizeAvatarCustom === "function") {
+          stApp.custom = normalizeAvatarCustom(stApp.custom, stApp.classe);
+        }
 
         document.querySelectorAll("#roomPills .room-pill").forEach(function (b) {
           b.classList.toggle("active", b.getAttribute("data-sala") === stApp.sala);
@@ -337,7 +379,7 @@
         clsBox.innerHTML = Object.keys(OVERPASS_CLASSES).map(function (kid) {
           const k = OVERPASS_CLASSES[kid];
           return `<button type="button" class="pick-card ${kid === stApp.classe ? "selected" : ""}" data-cls="${kid}">
-            <div class="avatar-box">${getClassAvatarSvg(kid, 52)}</div>
+            <div class="avatar-box">${getClassAvatarSvg(kid, 56)}</div>
             <div style="font-weight:800; font-size:13px; color:${k.cor}; text-align:center;">${k.nome}</div>
             <div style="font-size:11px; color:var(--ink-muted); text-align:center;">${k.papel}</div>
           </button>`;
@@ -351,14 +393,28 @@
           };
         });
 
-        const vBox = document.getElementById("visorPicker");
-        vBox.innerHTML = OVERPASS_AVATAR_CUSTOM.visors.map(function (v) {
-          return `<button type="button" class="swatch-btn ${v.id === stApp.custom.visor ? "active" : ""}" data-v="${v.id}" style="background:${v.cor};" title="${v.nome}"></button>`;
+        const bBox = document.getElementById("bodyPicker");
+        bBox.innerHTML = (OVERPASS_AVATAR_CUSTOM.bodies || OVERPASS_AVATAR_CUSTOM.visors).map(function (v) {
+          return `<button type="button" class="swatch-btn ${v.id === stApp.custom.body ? "active" : ""}" data-b="${v.id}" style="background:${v.cor};" title="${v.nome}" aria-label="Cor ${v.nome}"></button>`;
         }).join("");
-        vBox.querySelectorAll(".swatch-btn").forEach(function (b) {
+        bBox.querySelectorAll(".swatch-btn").forEach(function (b) {
           b.onclick = function () {
-            vBox.querySelectorAll(".swatch-btn").forEach(function (x) { x.classList.remove("active"); });
-            b.classList.add("active"); stApp.custom.visor = b.getAttribute("data-v");
+            const val = b.getAttribute("data-b");
+            stApp.custom.body = val;
+            stApp.custom.visor = val;
+            syncEntryPickerActive();
+            renderEntryPreview();
+          };
+        });
+
+        const fBox = document.getElementById("facePicker");
+        fBox.innerHTML = OVERPASS_AVATAR_CUSTOM.faces.map(function (f) {
+          return `<button type="button" class="mini-pill ${f.id === stApp.custom.face ? "active" : ""}" data-f="${f.id}">${f.nome}</button>`;
+        }).join("");
+        fBox.querySelectorAll(".mini-pill").forEach(function (b) {
+          b.onclick = function () {
+            stApp.custom.face = b.getAttribute("data-f");
+            syncEntryPickerActive();
             renderEntryPreview();
           };
         });
@@ -369,8 +425,8 @@
         }).join("");
         hBox.querySelectorAll(".mini-pill").forEach(function (b) {
           b.onclick = function () {
-            hBox.querySelectorAll(".mini-pill").forEach(function (x) { x.classList.remove("active"); });
-            b.classList.add("active"); stApp.custom.hat = b.getAttribute("data-h");
+            stApp.custom.hat = b.getAttribute("data-h");
+            syncEntryPickerActive();
             renderEntryPreview();
           };
         });
@@ -381,13 +437,24 @@
         }).join("");
         tBox.querySelectorAll(".mini-pill").forEach(function (b) {
           b.onclick = function () {
-            tBox.querySelectorAll(".mini-pill").forEach(function (x) { x.classList.remove("active"); });
-            b.classList.add("active"); stApp.custom.trail = b.getAttribute("data-t");
+            stApp.custom.trail = b.getAttribute("data-t");
+            syncEntryPickerActive();
             renderEntryPreview();
           };
         });
 
+        const btnRand = document.getElementById("btnRandomAvatar");
+        if (btnRand && typeof getRandomAvatarCustom === "function") {
+          btnRand.onclick = function () {
+            stApp.custom = getRandomAvatarCustom();
+            syncEntryPickerActive();
+            renderEntryPreview();
+            AlunoSFX.play("crate");
+          };
+        }
+
         document.getElementById("inpNome").oninput = renderEntryPreview;
+        syncEntryPickerActive();
         renderEntryPreview();
         document.getElementById("btnJoinLobby").onclick = enterLobby;
       }
@@ -765,7 +832,10 @@
         const me = snap.me || { cla: "VORTICE", pts: 0, sabProgress: 0, sabCharges: 0 };
         const rules = snap.rules || { tasksPerSab: 2, maxSabCharges: 2 };
         const cInfo = OVERPASS_CLANS[me.cla] || OVERPASS_CLANS.VORTICE;
-        document.getElementById("hudAvatar").innerHTML = getClassAvatarSvg(stApp.profile.classe, 44);
+        const isGhostHud = !!(me.lifeState === "fantasma" || (me.ghostUntil && snap.now < me.ghostUntil));
+        const isImmuneHud = !!(me.lifeState === "imune" || (me.immuneUntil && snap.now < me.immuneUntil));
+        const hudCustom = (me && me.custom) || stApp.profile.custom;
+        document.getElementById("hudAvatar").innerHTML = getClassAvatarSvg(stApp.profile.classe, 46, hudCustom, { ghost: isGhostHud, immune: isImmuneHud });
         document.getElementById("hudName").textContent = stApp.profile.nome;
         document.getElementById("hudRoomEp").textContent = snap.sala + " · EP " + snap.episodio;
         const tb = document.getElementById("hudTeamBadge");
@@ -878,7 +948,7 @@
           const canEnter = isMine || (members.length < cap);
           const chips = members.length
             ? members.map(function (m) {
-                return `<span class="roster-chip" style="border-color:${info.cor}66;">${esc(m.n)}</span>`;
+                return `<span class="roster-chip" style="border-color:${info.cor}66;">${getClassAvatarSvg(m.cls, 22, m.custom)}<span>${esc(m.n)}</span></span>`;
               }).join("")
             : '<span style="font-size:11.5px; color:var(--ink-muted);">Cabine aberta</span>';
 
@@ -900,6 +970,59 @@
           </div>`;
         }).join("");
 
+        const myNormCustom = (typeof normalizeAvatarCustom === "function")
+          ? normalizeAvatarCustom((stApp.profile && stApp.profile.custom) || stApp.custom, stApp.profile && stApp.profile.classe)
+          : stApp.custom;
+        const lobbyCustomHtml = `
+          <details id="lobbyCustomDetails" class="lobby-custom-drawer" ${stApp.lobbyCustomOpen ? "open" : ""}>
+            <summary>
+              <span style="display:inline-flex; align-items:center; gap:8px;">
+                ${getBeanAvatarSvg(myNormCustom, 26, { classId: stApp.profile && stApp.profile.classe })}
+                <span>🎨 Trocar visual do bonequinho no Lobby</span>
+              </span>
+              <span style="font-size:11px; color:var(--ink-muted);">Cor · Rostinho · Acessório</span>
+            </summary>
+            <div class="lobby-custom-body">
+              <div class="custom-bar" style="padding:10px;">
+                <div>
+                  <div style="font-size:10.5px; font-weight:700; color:var(--ink-muted);">COR DO BONECO</div>
+                  <div class="swatch-row">
+                    ${(OVERPASS_AVATAR_CUSTOM.bodies || []).map(function (v) {
+                      return `<button type="button" class="swatch-btn lobby-c-body ${v.id === myNormCustom.body ? "active" : ""}" data-b="${v.id}" style="background:${v.cor};" title="${v.nome}"></button>`;
+                    }).join("")}
+                  </div>
+                </div>
+                <div>
+                  <div style="font-size:10.5px; font-weight:700; color:var(--ink-muted);">ROSTINHO</div>
+                  <div class="swatch-row">
+                    ${(OVERPASS_AVATAR_CUSTOM.faces || []).map(function (f) {
+                      return `<button type="button" class="mini-pill lobby-c-face ${f.id === myNormCustom.face ? "active" : ""}" data-f="${f.id}">${f.nome}</button>`;
+                    }).join("")}
+                  </div>
+                </div>
+                <div>
+                  <div style="font-size:10.5px; font-weight:700; color:var(--ink-muted);">ACESSÓRIO</div>
+                  <div class="swatch-row">
+                    ${(OVERPASS_AVATAR_CUSTOM.hats || []).map(function (h) {
+                      return `<button type="button" class="mini-pill lobby-c-hat ${h.id === myNormCustom.hat ? "active" : ""}" data-h="${h.id}">${h.nome}</button>`;
+                    }).join("")}
+                  </div>
+                </div>
+                <div style="display:flex; flex-direction:column; justify-content:space-between; gap:6px;">
+                  <div>
+                    <div style="font-size:10.5px; font-weight:700; color:var(--ink-muted);">RASTRO 3D</div>
+                    <div class="swatch-row">
+                      ${(OVERPASS_AVATAR_CUSTOM.trails || []).map(function (t) {
+                        return `<button type="button" class="mini-pill lobby-c-trail ${t.id === myNormCustom.trail ? "active" : ""}" data-t="${t.id}">${t.nome}</button>`;
+                      }).join("")}
+                    </div>
+                  </div>
+                  <button type="button" id="btnLobbyRandomAvatar" class="btn btn-sm" style="align-self:flex-start; padding:4px 10px; font-size:11px;">🎲 Sortear look</button>
+                </div>
+              </div>
+            </div>
+          </details>`;
+
         const lockedByRule = !!(snap.rules && snap.rules.travarEquipe && me.clanChosen);
         const totalOnLobby = snap.totalPlayers || 0;
         stage.innerHTML = `
@@ -914,9 +1037,57 @@
             ${campHtml}
           </div>
           ${reminderHtml}
-          <div id="lobbyClanMsg" style="font-size:12.5px; font-weight:700; color:var(--gold); min-height:18px; margin-top:6px;">${lockedByRule ? "🔒 Equipe confirmada — Só o professor pode mudar sua equipe." : ""}</div>
+          ${lobbyCustomHtml}
+          <div id="lobbyClanMsg" style="font-size:12.5px; font-weight:700; color:var(--gold); min-height:18px; margin-top:4px;">${lockedByRule ? "🔒 Equipe confirmada — Só o professor pode mudar sua equipe." : ""}</div>
           <div class="lobby-cabins-grid">${cabinsHtml}</div>
         `;
+
+        const detEl = document.getElementById("lobbyCustomDetails");
+        if (detEl) {
+          detEl.ontoggle = function () {
+            stApp.lobbyCustomOpen = !!detEl.open;
+          };
+        }
+        function applyLobbyCustomUpdate(patch) {
+          if (!stApp.profile) return;
+          const nextCustom = (typeof normalizeAvatarCustom === "function")
+            ? normalizeAvatarCustom(Object.assign({}, stApp.profile.custom, patch), stApp.profile.classe)
+            : Object.assign({}, stApp.profile.custom, patch);
+          stApp.custom = Object.assign({}, nextCustom);
+          stApp.profile.custom = Object.assign({}, nextCustom);
+          try { localStorage.setItem(STORAGE_KEY, JSON.stringify(stApp.profile)); } catch (e) {}
+          document.getElementById("hudAvatar").innerHTML = getClassAvatarSvg(stApp.profile.classe, 46, stApp.profile.custom);
+          OverpassNet.dispatch({
+            type: "JOIN_LOBBY",
+            alunoId: stApp.profile.alunoId,
+            nome: stApp.profile.nome,
+            classe: stApp.profile.classe,
+            custom: stApp.profile.custom,
+            modoAee: stApp.profile.modoAee
+          });
+        }
+        stage.querySelectorAll(".lobby-c-body").forEach(function (b) {
+          b.onclick = function () {
+            const val = b.getAttribute("data-b");
+            applyLobbyCustomUpdate({ body: val, visor: val });
+          };
+        });
+        stage.querySelectorAll(".lobby-c-face").forEach(function (b) {
+          b.onclick = function () { applyLobbyCustomUpdate({ face: b.getAttribute("data-f") }); };
+        });
+        stage.querySelectorAll(".lobby-c-hat").forEach(function (b) {
+          b.onclick = function () { applyLobbyCustomUpdate({ hat: b.getAttribute("data-h") }); };
+        });
+        stage.querySelectorAll(".lobby-c-trail").forEach(function (b) {
+          b.onclick = function () { applyLobbyCustomUpdate({ trail: b.getAttribute("data-t") }); };
+        });
+        const btnLobbyRand = document.getElementById("btnLobbyRandomAvatar");
+        if (btnLobbyRand && typeof getRandomAvatarCustom === "function") {
+          btnLobbyRand.onclick = function () {
+            applyLobbyCustomUpdate(getRandomAvatarCustom());
+            AlunoSFX.play("crate");
+          };
+        }
 
         const btnReopen = document.getElementById("btnReopenTut");
         if (btnReopen) {
@@ -1943,7 +2114,15 @@
           : "";
         const personalBox = snap.me
           ? `<div style="padding:12px 14px; background:var(--panel-2); border:1px solid var(--border-strong); border-radius:var(--radius-md);">
-               <div style="font-size:11px; font-weight:800; letter-spacing:0.08em; color:var(--cyan); margin-bottom:8px;">SEU DESEMPENHO INDIVIDUAL · ${esc(meEnd.n || stApp.profile.nome)}</div>
+               <div style="display:flex; align-items:center; gap:12px; margin-bottom:10px;">
+                 <div class="bean-preview-stage" style="width:60px; height:60px; flex-shrink:0;">
+                   ${getClassAvatarSvg(stApp.profile.classe, 60, (meEnd && meEnd.custom) || stApp.profile.custom)}
+                 </div>
+                 <div style="min-width:0;">
+                   <div style="font-size:11px; font-weight:800; letter-spacing:0.08em; color:var(--cyan);">SEU DESEMPENHO INDIVIDUAL</div>
+                   <div style="font-size:16px; font-weight:800; color:var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(meEnd.n || stApp.profile.nome)}</div>
+                 </div>
+               </div>
                <div class="personal-summary-grid">
                  <div class="kpi-tile"><span class="kpi-label">Pontos</span><span class="kpi-value" style="color:var(--cyan);">${meEnd.pts || 0}</span></div>
                  <div class="kpi-tile"><span class="kpi-label">Tasks</span><span class="kpi-value" style="color:var(--green);">${meEnd.tasksDone || 0}</span></div>
@@ -2014,6 +2193,8 @@
         if (mt) mt.style.display = "none";
         document.getElementById("screenGame").style.display = "none";
         document.getElementById("screenEntry").style.display = "flex";
+        stApp.lobbyCustomOpen = false;
+        syncEntryPickerActive();
         renderEntryPreview();
       };
       document.getElementById("btnCloseForensic").onclick = function () {

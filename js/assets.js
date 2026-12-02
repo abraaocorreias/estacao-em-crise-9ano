@@ -76,48 +76,267 @@ function getClanBadgeSvg(clanId, size) {
   </svg>`;
 }
 
-function getClassAvatarSvg(classId, size) {
+const OVERPASS_AVATAR_CUSTOM = {
+  bodies: [
+    { id: "pink",   nome: "Chiclete",    cor: "#FF4FA3", clara: "#FFA6D2", escura: "#B81966" },
+    { id: "cyan",   nome: "Turquesa",    cor: "#00D4FF", clara: "#9BF2FF", escura: "#007BA8" },
+    { id: "mint",   nome: "Menta",       cor: "#2FE385", clara: "#A1FBC9", escura: "#0F8E4D" },
+    { id: "gold",   nome: "Sol",         cor: "#FFB800", clara: "#FFE58F", escura: "#BA7300" },
+    { id: "violet", nome: "Uva",         cor: "#9B6BFF", clara: "#D5C0FF", escura: "#5D2EC4" },
+    { id: "coral",  nome: "Coral",       cor: "#FF6B4A", clara: "#FFB4A2", escura: "#C23618" },
+    { id: "sky",    nome: "Céu",         cor: "#3B82F6", clara: "#A3C8FF", escura: "#1D4ED8" },
+    { id: "cream",  nome: "Marshmallow", cor: "#E2E8F0", clara: "#FFFFFF", escura: "#64748B" }
+  ],
+  visors: [
+    { id: "pink",   nome: "Chiclete",    cor: "#FF4FA3" },
+    { id: "cyan",   nome: "Turquesa",    cor: "#00D4FF" },
+    { id: "mint",   nome: "Menta",       cor: "#2FE385" },
+    { id: "gold",   nome: "Sol",         cor: "#FFB800" },
+    { id: "violet", nome: "Uva",         cor: "#9B6BFF" },
+    { id: "coral",  nome: "Coral",       cor: "#FF6B4A" },
+    { id: "sky",    nome: "Céu",         cor: "#3B82F6" },
+    { id: "cream",  nome: "Marshmallow", cor: "#E2E8F0" }
+  ],
+  faces: [
+    { id: "happy", nome: "😊 Feliz" },
+    { id: "wink",  nome: "😉 Piscada" },
+    { id: "star",  nome: "🤩 Estrela" },
+    { id: "cool",  nome: "😎 Óculos" },
+    { id: "cyber", nome: "🤖 Visor" }
+  ],
+  hats: [
+    { id: "crown",  nome: "👑 Coroa" },
+    { id: "cat",    nome: "🐱 Orelhas" },
+    { id: "sprout", nome: "🌱 Broto" },
+    { id: "halo",   nome: "😇 Auréola" },
+    { id: "cap",    nome: "🧢 Boné" },
+    { id: "wings",  nome: "🪽 Asas" },
+    { id: "hood",   nome: "🎧 Fone" },
+    { id: "visor",  nome: "🚀 Antena" },
+    { id: "none",   nome: "Sem chapéu" }
+  ],
+  trails: [
+    { id: "plasma", nome: "🫧 Bolhas" },
+    { id: "star",   nome: "✨ Estrelas" },
+    { id: "bolt",   nome: "⚡ Raios" },
+    { id: "voxel",  nome: "🟩 Blocos" }
+  ]
+};
+
+const _LEGACY_BODY_MAP = {
+  magenta: "pink",
+  green: "mint",
+  white: "cream"
+};
+
+const _CLASS_DEFAULT_CUSTOM = {
+  STRIKER:  { body: "pink",   face: "cool",  hat: "crown",  trail: "plasma" },
+  GUARDIAO: { body: "mint",   face: "happy", hat: "halo",   trail: "voxel" },
+  ORACULO:  { body: "cyan",   face: "star",  hat: "visor",  trail: "star" },
+  PHANTOM:  { body: "gold",   face: "wink",  hat: "cat",    trail: "bolt" }
+};
+
+function normalizeAvatarCustom(custom, classId) {
+  const def = _CLASS_DEFAULT_CUSTOM[classId] || _CLASS_DEFAULT_CUSTOM.STRIKER;
+  const src = (custom && typeof custom === "object") ? custom : {};
+  const rawBody = src.body || src.visor || def.body;
+  const mappedBody = _LEGACY_BODY_MAP[rawBody] || rawBody;
+  const validBody = OVERPASS_AVATAR_CUSTOM.bodies.some(function (b) { return b.id === mappedBody; }) ? mappedBody : def.body;
+  const validFace = OVERPASS_AVATAR_CUSTOM.faces.some(function (f) { return f.id === src.face; }) ? src.face : def.face;
+  const validHat = OVERPASS_AVATAR_CUSTOM.hats.some(function (h) { return h.id === src.hat; }) ? src.hat : def.hat;
+  const validTrail = OVERPASS_AVATAR_CUSTOM.trails.some(function (t) { return t.id === src.trail; }) ? src.trail : def.trail;
+  return { body: validBody, visor: validBody, face: validFace, hat: validHat, trail: validTrail };
+}
+
+function getBeanPalette(custom, classId) {
+  const norm = normalizeAvatarCustom(custom, classId);
+  return OVERPASS_AVATAR_CUSTOM.bodies.find(function (b) { return b.id === norm.body; }) || OVERPASS_AVATAR_CUSTOM.bodies[0];
+}
+
+function getRandomAvatarCustom() {
+  const pick = function (arr) { return arr[Math.floor(Math.random() * arr.length)].id; };
+  const body = pick(OVERPASS_AVATAR_CUSTOM.bodies);
+  const hatsWithAcc = OVERPASS_AVATAR_CUSTOM.hats.filter(function (h) { return h.id !== "none"; });
+  return {
+    body: body,
+    visor: body,
+    face: pick(OVERPASS_AVATAR_CUSTOM.faces),
+    hat: pick(hatsWithAcc),
+    trail: pick(OVERPASS_AVATAR_CUSTOM.trails)
+  };
+}
+
+let _beanGradSeq = 0;
+
+function getBeanAvatarSvg(custom, size, opts) {
   const s = size || 56;
-  const cls = OVERPASS_CLASSES[classId] || OVERPASS_CLASSES.STRIKER;
-  const c = cls.cor;
-  if (classId === "STRIKER") {
-    return `<svg width="${s}" height="${s}" viewBox="0 0 80 80" fill="none" aria-hidden="true">
-      <circle cx="40" cy="40" r="36" fill="#190E1C" stroke="${c}" stroke-width="2.5"/>
-      <path d="M22 66 C24 52 56 52 58 66" fill="#2A1631" stroke="${c}" stroke-width="2"/>
-      <path d="M28 24 L40 14 L52 24 L54 44 L40 52 L26 44 Z" fill="#101526" stroke="#E2E8F0" stroke-width="2"/>
-      <path d="M29 33 L51 31 L48 39 L32 39 Z" fill="${c}"/>
-      <path d="M16 56 L64 20" stroke="${c}" stroke-width="2.5" stroke-linecap="round" opacity="0.75"/>
-      <polygon points="40,54 45,62 40,68 35,62" fill="${c}"/>
-    </svg>`;
+  const o = opts || {};
+  const norm = normalizeAvatarCustom(custom, o.classId);
+  const pal = o.ghost
+    ? { cor: "#A78BFA", clara: "#EDE9FE", escura: "#6D28D9" }
+    : getBeanPalette(norm, o.classId);
+  const gid = "beanG" + (++_beanGradSeq);
+  const hat = norm.hat;
+  const face = norm.face;
+
+  // Asinhas atrás do corpo
+  const backWings = hat === "wings"
+    ? `<g>
+        <path d="M27 56 C10 42, 4 50, 11 58 C6 63, 13 70, 26 65 Z" fill="#FFFFFF" stroke="#94A3B8" stroke-width="2" stroke-linejoin="round"/>
+        <path d="M24 57 C14 49, 11 54, 16 59" stroke="${pal.cor}" stroke-width="2" stroke-linecap="round" fill="none"/>
+        <path d="M73 56 C90 42, 96 50, 89 58 C94 63, 87 70, 74 65 Z" fill="#FFFFFF" stroke="#94A3B8" stroke-width="2" stroke-linejoin="round"/>
+        <path d="M76 57 C86 49, 89 54, 84 59" stroke="${pal.cor}" stroke-width="2" stroke-linecap="round" fill="none"/>
+      </g>`
+    : "";
+
+  // Orelhas de gato atrás/topo da cabeça
+  const catEars = hat === "cat"
+    ? `<g>
+        <path d="M29 36 C25 18, 34 14, 43 26 Z" fill="${pal.cor}" stroke="${pal.escura}" stroke-width="2.4" stroke-linejoin="round"/>
+        <path d="M32 33 C30 22, 34 20, 40 27 Z" fill="#FF9FD0"/>
+        <path d="M71 36 C75 18, 66 14, 57 26 Z" fill="${pal.cor}" stroke="${pal.escura}" stroke-width="2.4" stroke-linejoin="round"/>
+        <path d="M68 33 C70 22, 66 20, 60 27 Z" fill="#FF9FD0"/>
+      </g>`
+    : "";
+
+  // Expressão facial dentro da máscara oval estilo Fall Guys
+  let faceSvg = "";
+  if (o.ghost) {
+    faceSvg = `
+      <ellipse cx="43.5" cy="45.5" rx="2.6" ry="3.8" fill="#1E1B4B"/>
+      <circle cx="42.7" cy="44.2" r="1.1" fill="#FFFFFF"/>
+      <ellipse cx="56.5" cy="45.5" rx="2.6" ry="3.8" fill="#1E1B4B"/>
+      <circle cx="55.7" cy="44.2" r="1.1" fill="#FFFFFF"/>
+      <ellipse cx="50" cy="52" rx="2.8" ry="3.2" fill="#312E81"/>
+    `;
+  } else if (face === "wink") {
+    faceSvg = `
+      <ellipse cx="43.5" cy="45.5" rx="2.7" ry="4.1" fill="#171726"/>
+      <circle cx="42.5" cy="43.8" r="1.2" fill="#FFFFFF"/>
+      <path d="M53.2 46 Q56.8 42.2 60.4 46" stroke="#171726" stroke-width="2.6" stroke-linecap="round" fill="none"/>
+      <path d="M46.5 51.2 Q50 54.8 53.8 51.2" stroke="#171726" stroke-width="2.2" stroke-linecap="round" fill="none"/>
+    `;
+  } else if (face === "star") {
+    faceSvg = `
+      <polygon points="43.5,40.5 44.9,43.8 48.4,44.2 45.7,46.4 46.5,49.8 43.5,48 40.5,49.8 41.3,46.4 38.6,44.2 42.1,43.8" fill="#F59E0B" stroke="#B45309" stroke-width="0.9"/>
+      <polygon points="56.5,40.5 57.9,43.8 61.4,44.2 58.7,46.4 59.5,49.8 56.5,48 53.5,49.8 54.3,46.4 51.6,44.2 55.1,43.8" fill="#F59E0B" stroke="#B45309" stroke-width="0.9"/>
+      <path d="M46 51.4 Q50 55.5 54 51.4 Z" fill="#EC4899" stroke="#171726" stroke-width="1.3"/>
+    `;
+  } else if (face === "cool") {
+    faceSvg = `
+      <rect x="35.5" y="41.5" width="13" height="8.5" rx="3.2" fill="#0F172A" stroke="#1E293B" stroke-width="1.3"/>
+      <rect x="51.5" y="41.5" width="13" height="8.5" rx="3.2" fill="#0F172A" stroke="#1E293B" stroke-width="1.3"/>
+      <line x1="48.5" y1="45" x2="51.5" y2="45" stroke="#0F172A" stroke-width="2.2"/>
+      <line x1="38.2" y1="43.5" x2="41.5" y2="47.5" stroke="#FFFFFF" stroke-width="1.5" stroke-linecap="round" opacity="0.75"/>
+      <line x1="54.2" y1="43.5" x2="57.5" y2="47.5" stroke="#FFFFFF" stroke-width="1.5" stroke-linecap="round" opacity="0.75"/>
+      <path d="M47 52.2 Q50.8 54.4 54 51.4" stroke="#171726" stroke-width="2" stroke-linecap="round" fill="none"/>
+    `;
+  } else if (face === "cyber") {
+    faceSvg = `
+      <rect x="36.5" y="41.8" width="27" height="8.6" rx="4.3" fill="#0F172A" stroke="${pal.escura}" stroke-width="1.4"/>
+      <rect x="38.8" y="43.6" width="22.4" height="4.8" rx="2.4" fill="#00F0FF"/>
+      <line x1="41" y1="45" x2="49" y2="45" stroke="#FFFFFF" stroke-width="1.5" stroke-linecap="round" opacity="0.85"/>
+      <path d="M47.5 52.8 Q50 54.4 52.5 52.8" stroke="#171726" stroke-width="1.8" stroke-linecap="round" fill="none"/>
+    `;
+  } else {
+    faceSvg = `
+      <ellipse cx="43.5" cy="45.5" rx="2.8" ry="4.2" fill="#171726"/>
+      <circle cx="42.5" cy="43.7" r="1.25" fill="#FFFFFF"/>
+      <ellipse cx="56.5" cy="45.5" rx="2.8" ry="4.2" fill="#171726"/>
+      <circle cx="55.5" cy="43.7" r="1.25" fill="#FFFFFF"/>
+      <path d="M46.5 51.2 Q50 54.8 53.5 51.2" stroke="#171726" stroke-width="2.2" stroke-linecap="round" fill="none"/>
+    `;
   }
-  if (classId === "GUARDIAO") {
-    return `<svg width="${s}" height="${s}" viewBox="0 0 80 80" fill="none" aria-hidden="true">
-      <circle cx="40" cy="40" r="36" fill="#0A1D17" stroke="${c}" stroke-width="2.5"/>
-      <path d="M20 66 C22 50 58 50 60 66" fill="#123127" stroke="${c}" stroke-width="2"/>
-      <rect x="26" y="18" width="28" height="30" rx="6" fill="#101A26" stroke="#E2E8F0" stroke-width="2.2"/>
-      <rect x="30" y="28" width="20" height="7" rx="2" fill="${c}"/>
-      <path d="M40 48 L54 54 V64 C54 70 40 74 40 74 C40 74 26 70 26 64 V54 Z" fill="${c}" fill-opacity="0.24" stroke="${c}" stroke-width="2"/>
-    </svg>`;
+
+  // Acessório frontal/topo
+  let topHat = "";
+  if (hat === "crown") {
+    topHat = `<g transform="rotate(-5 50 22)">
+      <path d="M35 27 L33 13 L43 20 L50 10 L57 20 L67 13 L65 27 Z" fill="#FFD43B" stroke="#B45309" stroke-width="2.2" stroke-linejoin="round"/>
+      <circle cx="50" cy="21" r="2.4" fill="#FF2A85"/>
+      <circle cx="41" cy="22.5" r="1.8" fill="#00D4FF"/>
+      <circle cx="59" cy="22.5" r="1.8" fill="#2FE385"/>
+    </g>`;
+  } else if (hat === "sprout") {
+    topHat = `<g>
+      <path d="M50 26 C50 18, 50 15, 51 12" stroke="#15803D" stroke-width="3" stroke-linecap="round" fill="none"/>
+      <path d="M50 16 C40 16, 36 8, 45 7 C49 7, 50 12, 50 16 Z" fill="#34D399" stroke="#15803D" stroke-width="1.8" stroke-linejoin="round"/>
+      <path d="M51 14 C61 13, 65 5, 56 5 C52 5, 51 10, 51 14 Z" fill="#4ADE80" stroke="#15803D" stroke-width="1.8" stroke-linejoin="round"/>
+    </g>`;
+  } else if (hat === "halo") {
+    topHat = `<g>
+      <ellipse cx="50" cy="13.5" rx="17" ry="4.8" fill="none" stroke="#FFE066" stroke-width="5.5" opacity="0.45"/>
+      <ellipse cx="50" cy="13.5" rx="17" ry="4.8" fill="none" stroke="#FFB800" stroke-width="3.2"/>
+      <ellipse cx="50" cy="13.2" rx="14.5" ry="3.2" fill="none" stroke="#FFFBEB" stroke-width="1.2"/>
+    </g>`;
+  } else if (hat === "cap") {
+    const capCol = pal.id === "pink" ? "#00D4FF" : (pal.id === "cyan" ? "#FF4FA3" : "#3B82F6");
+    const capDark = pal.id === "pink" ? "#007BA8" : (pal.id === "cyan" ? "#B81966" : "#1E40AF");
+    topHat = `<g>
+      <path d="M29 33 C30 16, 70 16, 71 33 Z" fill="${capCol}" stroke="${capDark}" stroke-width="2.2" stroke-linejoin="round"/>
+      <path d="M62 29 L83 31 C84 35, 76 37, 62 35 Z" fill="${capDark}" stroke="#0F172A" stroke-width="1.4" stroke-linejoin="round"/>
+      <circle cx="48" cy="24" r="3.2" fill="#FFFFFF" opacity="0.88"/>
+    </g>`;
+  } else if (hat === "hood") {
+    topHat = `<g>
+      <path d="M24 46 C23 14, 77 14, 76 46" fill="none" stroke="#1E293B" stroke-width="5.2" stroke-linecap="round"/>
+      <path d="M24 46 C23 14, 77 14, 76 46" fill="none" stroke="#38BDF8" stroke-width="2.2" stroke-linecap="round"/>
+      <rect x="17.5" y="39" width="9" height="17" rx="4.5" fill="#1E293B" stroke="#38BDF8" stroke-width="2"/>
+      <rect x="73.5" y="39" width="9" height="17" rx="4.5" fill="#1E293B" stroke="#38BDF8" stroke-width="2"/>
+    </g>`;
+  } else if (hat === "visor") {
+    topHat = `<g>
+      <line x1="50" y1="26" x2="50" y2="12" stroke="#94A3B8" stroke-width="3" stroke-linecap="round"/>
+      <circle cx="50" cy="10" r="5" fill="#00F0FF" stroke="#0369A1" stroke-width="1.8"/>
+      <circle cx="48.5" cy="8.5" r="1.6" fill="#FFFFFF"/>
+      <ellipse cx="50" cy="10" rx="9" ry="2.6" fill="none" stroke="#FFD43B" stroke-width="1.4" transform="rotate(-14 50 10)"/>
+    </g>`;
   }
-  if (classId === "ORACULO") {
-    return `<svg width="${s}" height="${s}" viewBox="0 0 80 80" fill="none" aria-hidden="true">
-      <circle cx="40" cy="40" r="36" fill="#091926" stroke="${c}" stroke-width="2.5"/>
-      <path d="M22 66 C26 51 54 51 58 66" fill="#11283B" stroke="${c}" stroke-width="2"/>
-      <path d="M26 30 C26 18 54 18 54 30 L52 46 L40 52 L28 46 Z" fill="#0F172A" stroke="#E2E8F0" stroke-width="2"/>
-      <circle cx="34" cy="34" r="4" fill="${c}"/>
-      <circle cx="46" cy="34" r="4" fill="${c}"/>
-      <path d="M18 28 A24 24 0 0 1 62 28" stroke="${c}" stroke-width="1.8" stroke-dasharray="4 3"/>
-      <circle cx="40" cy="14" r="3" fill="#FFFFFF"/>
-    </svg>`;
-  }
-  return `<svg width="${s}" height="${s}" viewBox="0 0 80 80" fill="none" aria-hidden="true">
-    <circle cx="40" cy="40" r="36" fill="#1F1809" stroke="${c}" stroke-width="2.5"/>
-    <path d="M20 66 L28 48 L40 54 L52 48 L60 66 Z" fill="#2E220B" stroke="${c}" stroke-width="2"/>
-    <path d="M26 26 L40 14 L54 26 L49 47 L40 51 L31 47 Z" fill="#131622" stroke="#E2E8F0" stroke-width="2"/>
-    <path d="M30 33 L38 35 L33 38 Z" fill="${c}"/>
-    <path d="M50 33 L42 35 L47 38 Z" fill="${c}"/>
-    <path d="M14 42 H24 M56 42 H66" stroke="${c}" stroke-width="2" stroke-linecap="round"/>
+
+  const bodyPath = o.ghost
+    ? "M 50 24 C 66 24, 74 36, 75 56 L 75 82 Q 68 76, 62 82 Q 56 88, 50 82 Q 44 76, 38 82 Q 32 88, 25 82 L 25 56 C 26 36, 34 24, 50 24 Z"
+    : "M 50 24 C 66 24, 74 36, 76 54 C 78 72, 70 84, 50 84 C 30 84, 22 72, 24 54 C 26 36, 34 24, 50 24 Z";
+
+  const feetHtml = o.ghost
+    ? ""
+    : `<ellipse cx="38" cy="85" rx="8.5" ry="5.5" fill="${pal.escura}"/>
+       <ellipse cx="62" cy="85" rx="8.5" ry="5.5" fill="${pal.escura}"/>`;
+
+  const immuneRing = o.immune
+    ? `<circle cx="50" cy="53" r="45" fill="rgba(0,240,255,0.09)" stroke="#00F0FF" stroke-width="2.6" stroke-dasharray="7 4"/>`
+    : "";
+
+  return `<svg width="${s}" height="${s}" viewBox="0 0 100 100" fill="none" aria-hidden="true" style="display:block; overflow:visible;">
+    <defs>
+      <radialGradient id="${gid}" cx="35%" cy="28%" r="72%">
+        <stop offset="0%" stop-color="${pal.clara}"/>
+        <stop offset="52%" stop-color="${pal.cor}"/>
+        <stop offset="100%" stop-color="${pal.escura}"/>
+      </radialGradient>
+    </defs>
+    ${immuneRing}
+    <g opacity="${o.ghost ? "0.82" : "1"}">
+      <ellipse cx="50" cy="92" rx="21" ry="4.5" fill="#000000" opacity="0.22"/>
+      ${backWings}
+      ${feetHtml}
+      <ellipse cx="21" cy="59" rx="6" ry="9.5" transform="rotate(24 21 59)" fill="url(#${gid})" stroke="${pal.escura}" stroke-width="2.2"/>
+      <ellipse cx="79" cy="54" rx="6" ry="9.5" transform="rotate(-32 79 54)" fill="url(#${gid})" stroke="${pal.escura}" stroke-width="2.2"/>
+      ${catEars}
+      <path d="${bodyPath}" fill="url(#${gid})" stroke="${pal.escura}" stroke-width="2.6" stroke-linejoin="round"/>
+      <ellipse cx="50" cy="69" rx="14" ry="9.5" fill="#FFFFFF" opacity="0.26"/>
+      <ellipse cx="37" cy="34" rx="6.2" ry="3.3" transform="rotate(-28 37 34)" fill="#FFFFFF" opacity="0.52"/>
+      <ellipse cx="50" cy="47" rx="16.5" ry="12.2" fill="#FFF7ED" stroke="${pal.escura}" stroke-width="1.8"/>
+      <ellipse cx="38.5" cy="50.5" rx="3" ry="1.8" fill="#FF7EB6" opacity="0.48"/>
+      <ellipse cx="61.5" cy="50.5" rx="3" ry="1.8" fill="#FF7EB6" opacity="0.48"/>
+      ${faceSvg}
+      ${topHat}
+    </g>
   </svg>`;
+}
+
+function getClassAvatarSvg(classId, size, custom, opts) {
+  const o = Object.assign({ classId: classId || "STRIKER" }, opts || {});
+  return getBeanAvatarSvg(custom || null, size || 56, o);
 }
 
 function getBossSvg(episodio, phase) {

@@ -409,7 +409,7 @@ const OverpassNet = (function () {
       p.cla = CLAN_NAMES[p.cla] ? p.cla : "VORTICE";
       p.clanChosen = !!p.clanChosen;
       p.cls = p.cls || "STRIKER";
-      p.custom = p.custom || { visor: "cyan", hat: "visor", trail: "plasma" };
+      p.custom = sanitizeCustom(p.custom);
       p.aee = !!p.aee;
       p.pts = Number(p.pts) || 0;
       p.campPts = Number(p.campPts) || 0;
@@ -783,6 +783,22 @@ const OverpassNet = (function () {
       .replace(/\s+/g, " ");
   }
 
+  function sanitizeCustom(raw) {
+    const src = (raw && typeof raw === "object") ? raw : {};
+    const cleanStr = function (v, def) {
+      const s = String(v || "").trim().slice(0, 16);
+      return s || def;
+    };
+    const body = cleanStr(src.body || src.visor, "cyan");
+    return {
+      body: body,
+      visor: body,
+      face: cleanStr(src.face, "happy"),
+      hat: cleanStr(src.hat, "crown"),
+      trail: cleanStr(src.trail, "plasma")
+    };
+  }
+
   function ensurePlayerInState(st, pid, profileData, quiet) {
     const cleanPid = String(pid || "").slice(0, 36);
     if (!cleanPid) return null;
@@ -792,7 +808,7 @@ const OverpassNet = (function () {
       p.lastSeenAt = Date.now();
       if (prof.nome || prof.n) p.n = String(prof.nome || prof.n).slice(0, 26);
       if (prof.classe || prof.cls) p.cls = prof.classe || prof.cls;
-      if (prof.custom) p.custom = prof.custom;
+      if (prof.custom) p.custom = sanitizeCustom(prof.custom);
       if (prof.modoAee !== undefined || prof.aee !== undefined) p.aee = !!(prof.modoAee != null ? prof.modoAee : prof.aee);
       return p;
     }
@@ -805,7 +821,7 @@ const OverpassNet = (function () {
       cla: preferredCla,
       clanChosen: false,
       cls: prof.classe || prof.cls || "STRIKER",
-      custom: prof.custom || { visor: "cyan", hat: "visor", trail: "plasma" },
+      custom: sanitizeCustom(prof.custom),
       aee: !!(prof.modoAee != null ? prof.modoAee : prof.aee),
       pts: 0, campPts: 0, ok: 0, tot: 0, cmb: 0, maxCmb: 0, tasksDone: 0, campTasks: 0,
       eng: 30, sup: 0,
@@ -889,7 +905,7 @@ const OverpassNet = (function () {
       target.lastSeenAt = now;
       target.reclaimUnlocked = false;
       if (action.classe) target.cls = action.classe;
-      if (action.custom) target.custom = action.custom;
+      if (action.custom) target.custom = sanitizeCustom(action.custom);
       if (action.modoAee !== undefined) target.aee = !!(action.modoAee != null ? action.modoAee : target.aee);
       st.players[newId] = target;
       delete st.players[oldId];
@@ -1628,7 +1644,7 @@ const OverpassNet = (function () {
         badges: Array.isArray(p.badges) ? p.badges.slice(0, 8) : []
       };
       publicPlayers[p.id] = item;
-      if (rosterByClan[p.cla]) rosterByClan[p.cla].push(item);
+      if (rosterByClan[p.cla]) rosterByClan[p.cla].push({ id: p.id, n: p.n, cls: p.cls, custom: p.custom });
     });
 
     const openCasesByClan = {};
@@ -2765,6 +2781,8 @@ const OverpassNet = (function () {
         return {
           n: p.n,
           cla: p.cla,
+          cls: p.cls || "STRIKER",
+          custom: p.custom || null,
           clanNome: CLAN_NAMES[p.cla] || p.cla,
           pts: Number(p.pts) || 0,
           tasksDone: Number(p.tasksDone) || 0,

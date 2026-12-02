@@ -42,32 +42,314 @@ const OVERPASS_3D_MODES = {
   }
 };
 
-const OVERPASS_AVATAR_CUSTOM = {
-  visors: [
-    { id: "cyan",    nome: "Ciano",   cor: "#00F0FF" },
-    { id: "magenta", nome: "Magenta", cor: "#FF2A85" },
-    { id: "green",   nome: "Ácido",   cor: "#39FF88" },
-    { id: "gold",    nome: "Ouro",    cor: "#FFB800" },
-    { id: "violet",  nome: "Arcano",  cor: "#B388FF" },
-    { id: "white",   nome: "Polar",   cor: "#F8FAFC" }
-  ],
-  hats: [
-    { id: "visor",   nome: "Visor Cyber" },
-    { id: "wings",   nome: "Asas Neon" },
-    { id: "crown",   nome: "Coroa Orbital" },
-    { id: "hood",    nome: "Capuz Sombra" }
-  ],
-  trails: [
-    { id: "plasma",  nome: "Plasma" },
-    { id: "voxel",   nome: "Voxel" },
-    { id: "bolt",    nome: "Relâmpago" },
-    { id: "star",    nome: "Estelar" }
-  ]
-};
-
 function getVisorHex(visorId) {
-  const f = OVERPASS_AVATAR_CUSTOM.visors.find(function (v) { return v.id === visorId; });
-  return f ? f.cor : "#00F0FF";
+  if (typeof getBeanPalette === "function") {
+    return getBeanPalette({ body: visorId, visor: visorId }).cor;
+  }
+  const map = { pink: "#FF4FA3", magenta: "#FF4FA3", cyan: "#00D4FF", mint: "#2FE385", green: "#2FE385", gold: "#FFB800", violet: "#9B6BFF", coral: "#FF6B4A", sky: "#3B82F6", cream: "#E2E8F0", white: "#E2E8F0" };
+  return map[visorId] || "#00D4FF";
+}
+
+function getSafeBeanSpec(customObj, classId) {
+  if (typeof normalizeAvatarCustom === "function" && typeof getBeanPalette === "function") {
+    const norm = normalizeAvatarCustom(customObj, classId);
+    const pal = getBeanPalette(norm, classId);
+    return { norm: norm, pal: pal };
+  }
+  const col = getVisorHex(customObj && (customObj.body || customObj.visor));
+  return {
+    norm: { body: "cyan", visor: "cyan", face: (customObj && customObj.face) || "happy", hat: (customObj && customObj.hat) || "crown", trail: (customObj && customObj.trail) || "plasma" },
+    pal: { id: "cyan", cor: col, clara: "#FFFFFF", escura: "#0F172A" }
+  };
+}
+
+// Renderizador Canvas 2D/3D do Bonequinho Fofo estilo Fall Guys (usado em TODOS os modos 3D e Paintball!)
+function drawFallGuysBeanCanvas(ctx, px, py, sc, customObj, opts) {
+  const o = opts || {};
+  const spec = getSafeBeanSpec(customObj, o.classId);
+  const norm = spec.norm;
+  const pal = o.hitFlash ? { id: "flash", cor: "#FFFFFF", clara: "#FFFFFF", escura: "#CBD5E1" } : spec.pal;
+  const walk = o.walkPhase || 0;
+  const spin = o.spinT || 0;
+  const hScale = o.hScale || 1;
+  const tNow = (typeof performance !== "undefined" ? performance.now() : Date.now()) * 0.005;
+  const headOnly = !!o.headOnly;
+
+  ctx.save();
+  ctx.translate(px, py);
+  ctx.scale(sc, sc * hScale);
+  if (spin > 0) ctx.rotate(spin * Math.PI * 6);
+
+  if (!headOnly) {
+    // Anel de equipe opcional no chão (Paintball 3D)
+    if (o.teamRingCol) {
+      ctx.strokeStyle = o.teamRingCol;
+      ctx.lineWidth = o.aimed ? 3.8 : 2.6;
+      ctx.beginPath();
+      ctx.ellipse(0, 25, 22, 7.5, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    // Sombra fofa ancorada no chão
+    ctx.fillStyle = "rgba(0,0,0,0.38)";
+    ctx.beginPath();
+    ctx.ellipse(0, 25, 17, 5.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Asinhas atrás do corpo (batendo!)
+    if (norm.hat === "wings") {
+      const flap = Math.sin(walk * 0.9 + tNow * 2.2) * 0.24;
+      [-1, 1].forEach(function (dir) {
+        ctx.save();
+        ctx.translate(dir * 14, 1);
+        ctx.rotate(dir * (-0.25 + flap));
+        ctx.fillStyle = "#FFFFFF";
+        ctx.strokeStyle = "#94A3B8";
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.bezierCurveTo(dir * 16, -14, dir * 24, -4, dir * 15, 4);
+        ctx.bezierCurveTo(dir * 20, 9, dir * 12, 14, 0, 9);
+        ctx.closePath();
+        ctx.fill(); ctx.stroke();
+        ctx.restore();
+      });
+    }
+
+    // Pezinhos fofos correndo/pulando
+    const legL = Math.sin(walk) * 4.5;
+    const legR = -legL;
+    ctx.fillStyle = pal.escura;
+    ctx.beginPath();
+    ctx.ellipse(-7.5, 21 + legL * 0.55, 6.2, 4.2, 0, 0, Math.PI * 2);
+    ctx.ellipse(7.5, 21 + legR * 0.55, 6.2, 4.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Bracinhos fofos balançando
+    const armSwing = Math.sin(walk) * 0.28;
+    const drawArm = function (dir) {
+      ctx.save();
+      ctx.translate(dir * 18.5, 3);
+      ctx.rotate(dir * (-0.42 + armSwing * dir));
+      ctx.fillStyle = pal.cor;
+      ctx.strokeStyle = pal.escura;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 4.8, 7.8, 0, 0, Math.PI * 2);
+      ctx.fill(); ctx.stroke();
+      ctx.restore();
+    };
+    drawArm(-1);
+    drawArm(1);
+  }
+
+  // Orelhas de gato atrás/topo da cabeça
+  if (norm.hat === "cat") {
+    [-1, 1].forEach(function (dir) {
+      ctx.fillStyle = pal.cor;
+      ctx.strokeStyle = pal.escura;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(dir * 14, -14);
+      ctx.quadraticCurveTo(dir * 18, -30, dir * 5, -21);
+      ctx.closePath();
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#FF9FD0";
+      ctx.beginPath();
+      ctx.moveTo(dir * 12, -16);
+      ctx.quadraticCurveTo(dir * 14, -25, dir * 7, -20);
+      ctx.closePath();
+      ctx.fill();
+    });
+  }
+
+  // Corpo-feijão brilhante estilo Fall Guys
+  const grad = ctx.createRadialGradient(-6, -15, 2, 0, -2, 28);
+  grad.addColorStop(0, pal.clara);
+  grad.addColorStop(0.52, pal.cor);
+  grad.addColorStop(1, pal.escura);
+  ctx.fillStyle = grad;
+  ctx.strokeStyle = pal.escura;
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  if (headOnly) {
+    ctx.ellipse(0, -8, 16, 15, 0, 0, Math.PI * 2);
+  } else {
+    ctx.moveTo(0, -23);
+    ctx.bezierCurveTo(13, -23, 18.5, -13, 19.5, 1);
+    ctx.bezierCurveTo(20.5, 15, 14, 21.5, 0, 21.5);
+    ctx.bezierCurveTo(-14, 21.5, -20.5, 15, -19.5, 1);
+    ctx.bezierCurveTo(-18.5, -13, -13, -23, 0, -23);
+    ctx.closePath();
+  }
+  ctx.fill();
+  ctx.stroke();
+
+  // Barriguinha fofa + brilho de vinil
+  if (!headOnly) {
+    ctx.fillStyle = "rgba(255,255,255,0.26)";
+    ctx.beginPath();
+    ctx.ellipse(0, 10.5, 10.5, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = "rgba(255,255,255,0.48)";
+  ctx.beginPath();
+  ctx.ellipse(-8.5, -15, 4.5, 2.4, -0.45, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Máscara facial oval creme + bochechinhas rosadas
+  const faceY = headOnly ? -7 : -6.5;
+  ctx.fillStyle = "#FFF7ED";
+  ctx.strokeStyle = pal.escura;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.ellipse(0, faceY, 12.2, 9, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = "rgba(255, 126, 182, 0.5)";
+  ctx.beginPath();
+  ctx.ellipse(-8.5, faceY + 2.8, 2.3, 1.4, 0, 0, Math.PI * 2);
+  ctx.ellipse(8.5, faceY + 2.8, 2.3, 1.4, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Expressão facial selecionada
+  const face = norm.face;
+  if (face === "cool") {
+    ctx.fillStyle = "#0F172A";
+    ctx.beginPath();
+    ctx.roundRect(-10.5, faceY - 3.8, 9.5, 6.2, 2.5);
+    ctx.roundRect(1, faceY - 3.8, 9.5, 6.2, 2.5);
+    ctx.fill();
+    ctx.fillRect(-1.5, faceY - 1.5, 3, 1.8);
+    ctx.strokeStyle = "rgba(255,255,255,0.75)";
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(-8.5, faceY - 2.3); ctx.lineTo(-6, faceY + 0.8);
+    ctx.moveTo(3, faceY - 2.3); ctx.lineTo(5.5, faceY + 0.8);
+    ctx.stroke();
+    ctx.strokeStyle = "#171726"; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.arc(0.5, faceY + 2.4, 3.2, 0.15, Math.PI * 0.78); ctx.stroke();
+  } else if (face === "cyber") {
+    ctx.fillStyle = "#0F172A";
+    ctx.beginPath(); ctx.roundRect(-10, faceY - 3.6, 20, 6.4, 3.2); ctx.fill();
+    ctx.fillStyle = "#00F0FF";
+    ctx.beginPath(); ctx.roundRect(-8.4, faceY - 2.2, 16.8, 3.6, 1.8); ctx.fill();
+    ctx.strokeStyle = "#171726"; ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.arc(0, faceY + 3.2, 2.4, 0.2, Math.PI - 0.2); ctx.stroke();
+  } else if (face === "star") {
+    const drawMiniStar = function (sx, sy) {
+      ctx.fillStyle = "#F59E0B";
+      ctx.beginPath();
+      for (let k = 0; k < 10; k++) {
+        const ang = (k * Math.PI) / 5 - Math.PI / 2;
+        const rad = k % 2 === 0 ? 3.6 : 1.6;
+        if (k === 0) ctx.moveTo(sx + Math.cos(ang) * rad, sy + Math.sin(ang) * rad);
+        else ctx.lineTo(sx + Math.cos(ang) * rad, sy + Math.sin(ang) * rad);
+      }
+      ctx.closePath(); ctx.fill();
+    };
+    drawMiniStar(-4.8, faceY - 0.8);
+    drawMiniStar(4.8, faceY - 0.8);
+    ctx.fillStyle = "#EC4899";
+    ctx.beginPath(); ctx.arc(0, faceY + 3.2, 2.8, 0, Math.PI); ctx.fill();
+  } else {
+    ctx.fillStyle = "#171726";
+    ctx.beginPath();
+    ctx.ellipse(-4.8, faceY - 0.8, 2.1, 3.1, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#FFFFFF";
+    ctx.beginPath(); ctx.arc(-5.5, faceY - 2.1, 0.9, 0, Math.PI * 2); ctx.fill();
+
+    if (face === "wink") {
+      ctx.strokeStyle = "#171726"; ctx.lineWidth = 2; ctx.lineCap = "round";
+      ctx.beginPath(); ctx.arc(4.8, faceY + 0.3, 2.8, Math.PI * 1.12, Math.PI * 1.88); ctx.stroke();
+    } else {
+      ctx.fillStyle = "#171726";
+      ctx.beginPath(); ctx.ellipse(4.8, faceY - 0.8, 2.1, 3.1, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#FFFFFF";
+      ctx.beginPath(); ctx.arc(4.1, faceY - 2.1, 0.9, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.strokeStyle = "#171726"; ctx.lineWidth = 1.7; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.arc(0, faceY + 2.4, 3, 0.22, Math.PI - 0.22); ctx.stroke();
+  }
+
+  // Acessório no topo da cabeça
+  const hat = norm.hat;
+  if (hat === "crown") {
+    ctx.save();
+    ctx.translate(0, -22);
+    ctx.rotate(-0.08);
+    ctx.fillStyle = "#FFD43B";
+    ctx.strokeStyle = "#B45309";
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(-10.5, 2); ctx.lineTo(-12, -9); ctx.lineTo(-4.5, -3.5);
+    ctx.lineTo(0, -11); ctx.lineTo(4.5, -3.5); ctx.lineTo(12, -9); ctx.lineTo(10.5, 2);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#FF2A85"; ctx.beginPath(); ctx.arc(0, -2.5, 1.8, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#00D4FF"; ctx.beginPath(); ctx.arc(-6, -1.5, 1.3, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#2FE385"; ctx.beginPath(); ctx.arc(6, -1.5, 1.3, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  } else if (hat === "sprout") {
+    const sway = Math.sin(tNow * 1.4 + walk * 0.4) * 0.14;
+    ctx.save();
+    ctx.translate(0, -22);
+    ctx.rotate(sway);
+    ctx.strokeStyle = "#15803D"; ctx.lineWidth = 2.4; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.moveTo(0, 1); ctx.lineTo(0, -10); ctx.stroke();
+    ctx.fillStyle = "#34D399"; ctx.strokeStyle = "#15803D"; ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.ellipse(-5.5, -10, 5.5, 3, -0.45, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#4ADE80";
+    ctx.beginPath(); ctx.ellipse(5.5, -11, 5.5, 3, 0.45, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.restore();
+  } else if (hat === "halo") {
+    const floatY = Math.sin(tNow * 1.5) * 1.6;
+    ctx.strokeStyle = "rgba(255,224,102,0.5)"; ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.ellipse(0, -30 + floatY, 13, 3.6, 0, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = "#FFB800"; ctx.lineWidth = 2.6;
+    ctx.beginPath(); ctx.ellipse(0, -30 + floatY, 13, 3.6, 0, 0, Math.PI * 2); ctx.stroke();
+  } else if (hat === "cap") {
+    const capCol = pal.id === "pink" ? "#00D4FF" : (pal.id === "cyan" ? "#FF4FA3" : "#3B82F6");
+    const capDark = pal.id === "pink" ? "#007BA8" : (pal.id === "cyan" ? "#B81966" : "#1E40AF");
+    ctx.fillStyle = capCol; ctx.strokeStyle = capDark; ctx.lineWidth = 1.8;
+    ctx.beginPath(); ctx.arc(0, -16, 14.5, Math.PI, 0); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = capDark;
+    ctx.beginPath(); ctx.moveTo(8, -17.5); ctx.lineTo(24, -15.5); ctx.lineTo(19, -12); ctx.lineTo(7, -14); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = "#FFFFFF"; ctx.beginPath(); ctx.arc(-1, -22, 2.3, 0, Math.PI * 2); ctx.fill();
+  } else if (hat === "hood") {
+    ctx.strokeStyle = "#1E293B"; ctx.lineWidth = 4.2; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.arc(0, -7, 19.5, Math.PI * 1.04, Math.PI * -0.04); ctx.stroke();
+    ctx.strokeStyle = "#38BDF8"; ctx.lineWidth = 1.8;
+    ctx.beginPath(); ctx.arc(0, -7, 19.5, Math.PI * 1.04, Math.PI * -0.04); ctx.stroke();
+    ctx.fillStyle = "#1E293B"; ctx.strokeStyle = "#38BDF8"; ctx.lineWidth = 1.8;
+    ctx.beginPath(); ctx.roundRect(-23, -12, 6.5, 13, 3.2); ctx.roundRect(16.5, -12, 6.5, 13, 3.2); ctx.fill(); ctx.stroke();
+  } else if (hat === "visor") {
+    ctx.strokeStyle = "#94A3B8"; ctx.lineWidth = 2.4;
+    ctx.beginPath(); ctx.moveTo(0, -22); ctx.lineTo(0, -32); ctx.stroke();
+    ctx.fillStyle = "#00F0FF"; ctx.strokeStyle = "#0369A1"; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(0, -33.5, 4, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = "#FFD43B"; ctx.lineWidth = 1.3;
+    ctx.beginPath(); ctx.ellipse(0, -33.5, 7.5, 2.2, -0.25, 0, Math.PI * 2); ctx.stroke();
+  }
+
+  // Escudo / Mira / Atordoamento opcionais
+  if (o.shield) {
+    ctx.strokeStyle = "#00F0FF";
+    ctx.lineWidth = 2.8;
+    ctx.beginPath(); ctx.arc(0, 0, 29, 0, Math.PI * 2); ctx.stroke();
+  }
+  if (o.aimed) {
+    ctx.strokeStyle = "#FFB800";
+    ctx.lineWidth = 2.4;
+    ctx.strokeRect(-24, -32, 48, 60);
+  }
+  if (o.stunned) {
+    ctx.fillStyle = "#FFB800";
+    ctx.font = "900 13px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("★  ★  ★", 0, -40);
+  }
+  ctx.restore();
 }
 
 function isModalOverlayOpen() {
@@ -118,7 +400,7 @@ const Overpass3D = (function () {
     const dpr = Math.min(1.5, window.devicePixelRatio || 1);
     const rect = canvas.getBoundingClientRect();
     const cssW = rect.width > 120 ? Math.round(rect.width) : 760;
-    const cssH = Math.round(cssW * (9 / 16));
+    const cssH = rect.height > 100 ? Math.round(rect.height) : Math.round(cssW * (9 / 16));
     logicalW = cssW;
     logicalH = cssH;
     const targetW = Math.round(cssW * dpr);
@@ -222,108 +504,64 @@ const Overpass3D = (function () {
     ctx.globalAlpha = 1;
   }
 
-  function drawCustomCharacter(x, y, z, opts, w, h, fov, camY) {
-    const p = project(x, y, z, w, h, fov, camY);
-    if (!p) return;
-    const sc = Math.max(0.5, Math.min(1.55, p.s / 110)) * (opts.scale || 1);
-    const hScale = opts.hScale || 1;
-    const visor = opts.visor || "#00F0FF";
-    const hat = opts.hat || "visor";
-    const walk = opts.walkPhase || 0;
-    const spin = opts.spinT || 0;
-
+  function drawTrailDecor(px, py, trailId, col, phase) {
+    const t = phase || 0;
     ctx.save();
-    ctx.translate(p.x, p.y);
-    ctx.scale(sc, sc * hScale);
-    if (spin > 0) ctx.rotate(spin * Math.PI * 6);
-
-    // Sombra elíptica ancorada no chão
-    ctx.fillStyle = "rgba(0,0,0,0.48)";
-    ctx.beginPath();
-    ctx.ellipse(0, 26, 17, 5.5, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Pernas animadas em corrida
-    const legL = Math.sin(walk) * 6;
-    const legR = -legL;
-    ctx.fillStyle = "#0F172A";
-    ctx.strokeStyle = visor;
-    ctx.lineWidth = 2;
-    ctx.fillRect(-10, 12 + legL * 0.4, 7, 12);
-    ctx.strokeRect(-10, 12 + legL * 0.4, 7, 12);
-    ctx.fillRect(3, 12 + legR * 0.4, 7, 12);
-    ctx.strokeRect(3, 12 + legR * 0.4, 7, 12);
-
-    // Torso blindado cyber
-    const bodyGrad = ctx.createLinearGradient(-14, -18, 14, 16);
-    bodyGrad.addColorStop(0, "#26334D");
-    bodyGrad.addColorStop(1, "#0F172A");
-    ctx.fillStyle = bodyGrad;
-    ctx.beginPath();
-    ctx.roundRect(-14, -16, 28, 30, 8);
-    ctx.fill();
-    ctx.stroke();
-
-    // Núcleo energético no peito
-    ctx.fillStyle = visor;
-    ctx.beginPath();
-    ctx.arc(0, -2, 4.5, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Picareta Neon (modo Voxel Forge)
-    if (opts.pickaxe) {
-      ctx.save();
-      ctx.translate(16, -6);
-      ctx.rotate(-0.4 + Math.sin((opts.mineAnim || 0) * Math.PI) * 1.3);
-      ctx.strokeStyle = "#A16207";
-      ctx.lineWidth = 3.5;
-      ctx.beginPath(); ctx.moveTo(0, 10); ctx.lineTo(12, -12); ctx.stroke();
-      ctx.strokeStyle = "#00F0FF";
-      ctx.lineWidth = 4;
-      ctx.beginPath(); ctx.moveTo(4, -16); ctx.lineTo(19, -7); ctx.stroke();
-      ctx.restore();
-    }
-
-    // Cabeça + Visor luminoso
-    ctx.fillStyle = "#131C31";
-    ctx.beginPath();
-    ctx.arc(0, -27, 12.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = visor;
-    ctx.fillRect(-9, -31, 18, 5.5);
-
-    // Acessórios customizados
-    if (hat === "crown") {
-      ctx.fillStyle = "#FFB800";
-      ctx.beginPath();
-      ctx.moveTo(-10, -38); ctx.lineTo(-6, -48); ctx.lineTo(0, -41); ctx.lineTo(6, -48); ctx.lineTo(10, -38);
-      ctx.closePath(); ctx.fill();
-    } else if (hat === "wings") {
-      ctx.strokeStyle = visor; ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(-14, -8); ctx.lineTo(-32, -22); ctx.lineTo(-24, -2);
-      ctx.moveTo(14, -8); ctx.lineTo(32, -22); ctx.lineTo(24, -2);
-      ctx.stroke();
-    } else if (hat === "hood") {
-      ctx.strokeStyle = "#FF2A85"; ctx.lineWidth = 2.8;
-      ctx.beginPath(); ctx.arc(0, -27, 15.5, Math.PI * 0.95, Math.PI * 0.05); ctx.stroke();
-    }
-
-    // Estrelas de atordoamento (Fall Guys sweeper hit)
-    if (opts.stunned) {
-      ctx.fillStyle = "#FFB800";
-      ctx.font = "900 14px system-ui, sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillText("★  ★  ★", 0, -48);
+    for (let i = 0; i < 4; i++) {
+      const ox = Math.sin(t * 2.4 + i * 1.7) * (8 + i * 3);
+      const oy = 18 + i * 7 + (Math.cos(t * 3 + i) * 2);
+      const alpha = Math.max(0.18, 0.72 - i * 0.14);
+      ctx.globalAlpha = alpha;
+      if (trailId === "voxel") {
+        ctx.fillStyle = "#39FF88";
+        const sz = 6 - i * 0.8;
+        ctx.fillRect(px + ox - sz * 0.5, py + oy - sz * 0.5, sz, sz);
+      } else if (trailId === "bolt") {
+        ctx.strokeStyle = "#FFB800";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(px + ox - 3, py + oy - 4);
+        ctx.lineTo(px + ox + 2, py + oy);
+        ctx.lineTo(px + ox - 2, py + oy + 4);
+        ctx.stroke();
+      } else if (trailId === "star") {
+        ctx.fillStyle = "#FFD43B";
+        ctx.font = "900 " + Math.round(11 - i) + "px system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("✦", px + ox, py + oy);
+      } else {
+        ctx.fillStyle = col || "#00D4FF";
+        ctx.beginPath();
+        ctx.arc(px + ox, py + oy, Math.max(2, 5.2 - i * 0.9), 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
     ctx.restore();
   }
 
+  function drawCustomCharacter(x, y, z, opts, w, h, fov, camY) {
+    const p = project(x, y, z, w, h, fov, camY);
+    if (!p) return;
+    const sc = Math.max(0.55, Math.min(1.6, p.s / 98)) * (opts.scale || 1);
+    const customObj = opts.custom || { body: opts.body, visor: opts.visor, face: opts.face, hat: opts.hat, trail: opts.trail };
+    if (opts.showTrail) {
+      drawTrailDecor(p.x, p.y, (customObj && customObj.trail) || "plasma", opts.visor, opts.walkPhase || 0);
+    }
+    drawFallGuysBeanCanvas(ctx, p.x, p.y, sc, customObj, {
+      classId: opts.classId,
+      hScale: opts.hScale || 1,
+      walkPhase: opts.walkPhase || 0,
+      spinT: opts.spinT || 0,
+      stunned: opts.stunned
+    });
+  }
+
   function makeInitialState(modeId) {
-    const visor = getVisorHex(profile && profile.custom && profile.custom.visor);
-    const hat = (profile && profile.custom && profile.custom.hat) || "visor";
-    const trail = (profile && profile.custom && profile.custom.trail) || "plasma";
+    const clsId = (profile && profile.classe) || "STRIKER";
+    const normCust = getSafeBeanSpec(profile && profile.custom, clsId).norm;
+    const visor = getVisorHex(normCust.body || normCust.visor);
+    const hat = normCust.hat;
+    const trail = normCust.trail;
 
     if (modeId === "starfox" || modeId === "starfox_finale") {
       const stars = [];
@@ -338,7 +576,7 @@ const Overpass3D = (function () {
         shipX: -4.2, targetLane: 0, shipY: -0.6, roll: 0, barrelT: 0,
         lasers: [], stars: stars, meteors: meteors, exhaust: [], sparks: [],
         gatesZ: 15.0, answeredLock: false, shotCd: 0, energyBonus: 0,
-        flashMsg: "", flashT: 0, visor: visor, hat: hat, trail: trail,
+        flashMsg: "", flashT: 0, visor: visor, hat: hat, trail: trail, custom: normCust, classId: clsId,
         finale: modeId === "starfox_finale"
       };
     }
@@ -352,22 +590,22 @@ const Overpass3D = (function () {
         lane: 0, laneX: -3.6, runPhase: 0, trackOffset: 0, speed: 12.0,
         orbs: orbs, sparks: [], turboAnim: 0, chosenLane: -1,
         portalZ: 15.5, answeredLock: false, energyBonus: 0,
-        flashMsg: "", flashT: 0, visor: visor, hat: hat, trail: trail
+        flashMsg: "", flashT: 0, visor: visor, hat: hat, trail: trail, custom: normCust, classId: clsId
       };
     }
 
     if (modeId === "fallguys_platforms") {
       return {
-        px: -4.2, targetPlat: 0, pz: 8.6, py: 0, vy: 0, walkPhase: 0,
+        px: -4.2, targetPlat: 0, pz: 7.4, py: 0, vy: 0, walkPhase: 0,
         collapsed: false, collapseDrop: 0, chosenPlat: -1,
         bots: [
-          { x: -3.6, z: 8.0, tx: -4.0, tz: 8.5, cor: "#00F0FF", ph: 0 },
-          { x: 2.6,  z: 9.2, tx: 1.4,  tz: 9.5, cor: "#FF2A85", ph: 1.5 },
-          { x: -1.1, z: 10.6, tx: -1.4, tz: 10.8, cor: "#39FF88", ph: 3.1 },
-          { x: 3.9,  z: 7.8, tx: 4.2,  tz: 8.2, cor: "#FFB800", ph: 4.4 }
+          { x: -3.6, z: 8.0, tx: -4.0, tz: 8.5, custom: { body: "cyan",   face: "happy", hat: "sprout" }, ph: 0 },
+          { x: 2.6,  z: 9.2, tx: 1.4,  tz: 9.5, custom: { body: "pink",   face: "wink",  hat: "cat" }, ph: 1.5 },
+          { x: -1.1, z: 10.6, tx: -1.4, tz: 10.8, custom: { body: "mint", face: "star",  hat: "halo" }, ph: 3.1 },
+          { x: 3.9,  z: 7.8, tx: 4.2,  tz: 8.2, custom: { body: "gold",   face: "cool",  hat: "cap" }, ph: 4.4 }
         ],
         sparks: [], answeredLock: false, energyBonus: 0,
-        flashMsg: "", flashT: 0, visor: visor, hat: hat, trail: trail
+        flashMsg: "", flashT: 0, visor: visor, hat: hat, trail: trail, custom: normCust, classId: clsId
       };
     }
 
@@ -375,7 +613,7 @@ const Overpass3D = (function () {
       return {
         selIdx: 0, aimX: -4.2, pulseT: 0, beamT: 0, chosenIdx: -1,
         sparks: [], answeredLock: false, energyBonus: 0,
-        flashMsg: "", flashT: 0, visor: visor, hat: hat, trail: trail
+        flashMsg: "", flashT: 0, visor: visor, hat: hat, trail: trail, custom: normCust, classId: clsId
       };
     }
 
@@ -383,7 +621,7 @@ const Overpass3D = (function () {
     return {
       selIdx: 0, camPhase: 0, beamT: 0, chosenIdx: -1,
       sparks: [], answeredLock: false, energyBonus: 0,
-      flashMsg: "", flashT: 0, visor: visor, hat: hat, trail: trail
+      flashMsg: "", flashT: 0, visor: visor, hat: hat, trail: trail, custom: normCust, classId: clsId
     };
   }
 
@@ -575,8 +813,8 @@ const Overpass3D = (function () {
       ctx.fillText("MIRA [" + LETTERS[lockedGate] + "] · ESPAÇO OU CLIQUE", aim.x, aim.y - 26);
     }
 
-    // Nave Starfighter 3D
-    const sp = project(s.shipX, s.shipY, 3.2, w, h, 430, 0.45);
+    // Nave Starfighter 3D (x proporcional para ficar 100% visível nas 4 faixas A–D!)
+    const sp = project(s.shipX * 0.42, -0.78, 3.6, w, h, 430, 0.45);
     if (sp) {
       ctx.save();
       ctx.translate(sp.x, sp.y);
@@ -598,10 +836,15 @@ const Overpass3D = (function () {
       ctx.beginPath(); ctx.moveTo(42, 6); ctx.lineTo(52, -10); ctx.lineTo(34, 12); ctx.closePath(); ctx.fill();
       ctx.fillStyle = "#E2E8F0";
       ctx.beginPath(); ctx.moveTo(0, -38); ctx.lineTo(13, 14); ctx.lineTo(0, 22); ctx.lineTo(-13, 14); ctx.closePath(); ctx.fill();
-      ctx.fillStyle = s.visor;
-      ctx.beginPath(); ctx.moveTo(0, -20); ctx.lineTo(7, 4); ctx.lineTo(0, 11); ctx.lineTo(-7, 4); ctx.closePath(); ctx.fill();
-      const flameCol = s.trail === "voxel" ? "#39FF88" : (s.trail === "bolt" ? "#FFB800" : "#FF2A85");
+      // Bonequinho Fall Guys pilotando dentro da cúpula de vidro da nave!
+      ctx.fillStyle = "rgba(186, 230, 253, 0.25)";
+      ctx.strokeStyle = "rgba(255,255,255,0.68)";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.arc(0, -10, 19, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      drawFallGuysBeanCanvas(ctx, 0, -4, 0.86, s.custom, { classId: s.classId, headOnly: true });
+      const flameCol = s.trail === "voxel" ? "#39FF88" : (s.trail === "bolt" ? "#FFB800" : (s.trail === "star" ? "#FFD43B" : s.visor));
       const fl = 8 + Math.sin(performance.now() * 0.04) * 3;
+      drawTrailDecor(0, 6, s.trail, flameCol, performance.now() * 0.008);
       ctx.fillStyle = flameCol;
       ctx.beginPath(); ctx.arc(-7, 19, fl * 0.65, 0, Math.PI * 2); ctx.arc(7, 19, fl * 0.65, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = "#FFFFFF";
@@ -659,10 +902,10 @@ const Overpass3D = (function () {
         ob.collected = false;
       }
       const ox = laneXs[ob.lane];
-      if (!ob.collected && !readLocked && Math.abs(ob.z - 3.6) < 0.8 && ob.lane === s.lane) {
+      if (!ob.collected && !readLocked && Math.abs(ob.z - 6.2) < 0.95 && ob.lane === s.lane) {
         ob.collected = true;
         s.energyBonus = Math.min(20, s.energyBonus + 5);
-        spawn3DSparks(s, ox, -1.2, 3.8, "#FFB800", 10);
+        spawn3DSparks(s, ox, -1.2, 6.2, "#FFB800", 10);
         AlunoSFX.play("crate");
       }
       if (!ob.collected) {
@@ -697,9 +940,10 @@ const Overpass3D = (function () {
 
     stepSparks(s, dt, w, h, 430, 0.42);
 
-    const bob = Math.abs(Math.sin(s.runPhase)) * 0.14;
-    drawCustomCharacter(s.laneX, -1.6 + bob, 3.6, {
-      hScale: 1.0, visor: s.visor, hat: s.hat, walkPhase: s.runPhase, spinT: s.turboAnim > 0 ? s.turboAnim : 0
+    const bob = Math.abs(Math.sin(s.runPhase)) * 0.16;
+    drawCustomCharacter(s.laneX, -1.35 + bob, 6.2, {
+      scale: 1.22, hScale: 1.0, visor: s.visor, hat: s.hat, custom: s.custom, classId: s.classId,
+      showTrail: true, walkPhase: s.runPhase, spinT: s.turboAnim > 0 ? s.turboAnim : 0
     }, w, h, 430, 0.42);
 
     if (!readLocked) {
@@ -781,12 +1025,12 @@ const Overpass3D = (function () {
         return Math.abs(b.x - platCenters[idx]) < Math.abs(b.x - platCenters[best]) ? idx : best;
       }, 0);
       const bDrop = (s.collapsed && bPlat !== correctPos) ? -s.collapseDrop : 0;
-      drawCustomCharacter(b.x, -1.42 + bDrop, b.tz, { scale: 0.84, visor: b.cor, hat: "visor", walkPhase: b.ph }, w, h, 420, 0.36);
+      drawCustomCharacter(b.x, -1.42 + bDrop, b.tz, { scale: 0.86, custom: b.custom, walkPhase: b.ph }, w, h, 420, 0.36);
     });
 
     const fallOffset = (s.collapsed && curPlat !== correctPos) ? -s.collapseDrop : 0;
     drawCustomCharacter(s.px, -1.42 + s.py + fallOffset, s.pz, {
-      visor: s.visor, hat: s.hat, walkPhase: s.walkPhase
+      scale: 1.26, visor: s.visor, hat: s.hat, custom: s.custom, classId: s.classId, showTrail: true, walkPhase: s.walkPhase
     }, w, h, 420, 0.36);
 
     if (!readLocked) {
@@ -889,7 +1133,7 @@ const Overpass3D = (function () {
     }
 
     // Canhão emissor inferior + feixe orbital ao confirmar
-    const pTurret = project(s.aimX * 0.45, -1.65, 4.2, w, h, 420, 0.42);
+    const pTurret = project(s.aimX * 0.42, -1.30, 5.4, w, h, 420, 0.42);
     const pTarget = project(targetSat.x, targetSat.y + Math.sin(s.pulseT + s.selIdx * 1.3) * 0.22, targetSat.z, w, h, 420, 0.42);
     if (pTurret && pTarget) {
       if (s.beamT > 0) {
@@ -902,10 +1146,10 @@ const Overpass3D = (function () {
         ctx.beginPath(); ctx.moveTo(pTurret.x, pTurret.y); ctx.lineTo(pTarget.x, pTarget.y); ctx.stroke();
         ctx.globalAlpha = 1;
       }
-      ctx.fillStyle = "#0F172A";
-      ctx.strokeStyle = s.visor;
-      ctx.lineWidth = 2.5;
-      ctx.beginPath(); ctx.arc(pTurret.x, pTurret.y, 18, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      const hopY = s.beamT > 0 ? Math.sin(s.beamT * Math.PI * 3) * 8 : Math.sin(s.pulseT * 2.5) * 2.5;
+      drawFallGuysBeanCanvas(ctx, pTurret.x, pTurret.y - 6 - Math.abs(hopY), 0.96, s.custom, {
+        classId: s.classId, walkPhase: s.pulseT * 3
+      });
     }
 
     stepSparks(s, dt, w, h, 420, 0.42);
@@ -1010,6 +1254,13 @@ const Overpass3D = (function () {
     }
 
     stepSparks(s, dt, w, h, 420, 0.44);
+
+    // Bonequinho Fall Guys fofo na base da Forja de Cristais!
+    const beanX = crystalXs[s.selIdx] * 0.44;
+    const beanHop = s.beamT > 0 ? Math.abs(Math.sin(s.beamT * Math.PI * 3)) * 0.35 : Math.abs(Math.sin(s.camPhase * 2.5)) * 0.08;
+    drawCustomCharacter(beanX, -1.25 + beanHop, 5.6, {
+      scale: 1.15, visor: s.visor, custom: s.custom, classId: s.classId, showTrail: true, walkPhase: s.camPhase * 3.5
+    }, w, h, 420, 0.44);
 
     if (!readLocked) {
       const hudTxt = "CRISTAL [" + LETTERS[s.selIdx] + "] SELECIONADO · ← → OU MOUSE ESCOLHE · ESPAÇO/CLIQUE ENERGIZA!";
@@ -1360,7 +1611,7 @@ const Paintball3D = (function () {
   let canvas = null, ctx = null, rafId = null, active = false;
   let keys = {}, keydownFn = null, keyupFn = null, lastTs = 0;
   let mouseMoveFn = null, mouseDownFn = null, mouseUpFn = null, mouseLeaveFn = null;
-  let onSplatCb = null, myId = "", myCla = "VORTICE", visor = "#00F0FF", hat = "visor";
+  let onSplatCb = null, myId = "", myCla = "VORTICE", myCls = "STRIKER", myCustom = null, visor = "#00F0FF", hat = "visor";
   let st = null, lw = 760, lh = 420;
   let pointer = { x: 380, y: 180, active: false, down: false };
 
@@ -1421,7 +1672,20 @@ const Paintball3D = (function () {
     if (st.arenaFeed.length > 3) st.arenaFeed.length = 3;
   }
 
-  function makeRivalActor(id, name, cla, isBot, slotIdx) {
+  function makeBotPreset(slotIdx, cla) {
+    const clanBody = { VORTICE: "cyan", ECLIPSE: "pink", FORJA: "mint", RAIJIN: "gold" };
+    const faces = ["happy", "wink", "star", "cool", "cyber"];
+    const hats = ["crown", "cat", "sprout", "halo", "cap", "wings", "hood", "visor"];
+    return {
+      body: clanBody[cla] || "pink",
+      visor: clanBody[cla] || "pink",
+      face: faces[slotIdx % faces.length],
+      hat: hats[slotIdx % hats.length],
+      trail: "plasma"
+    };
+  }
+
+  function makeRivalActor(id, name, cla, isBot, slotIdx, customObj, clsId) {
     const laneSpread = [-4.4, -2.2, 0.0, 2.2, 4.4, -3.4, 3.4, -1.2, 1.2, 0.0];
     const x0 = laneSpread[slotIdx % laneSpread.length] + (Math.random() - 0.5) * 0.8;
     const z0 = 9.8 + (slotIdx % 4) * 1.4;
@@ -1429,6 +1693,8 @@ const Paintball3D = (function () {
       id: id,
       name: String(name || "Rival").slice(0, 14),
       cla: cla,
+      cls: clsId || "STRIKER",
+      custom: customObj || makeBotPreset(slotIdx, cla),
       col: CLAN_HEX[cla] || "#FF2A85",
       isBot: !!isBot,
       x: Math.max(-5.2, Math.min(5.2, x0)),
@@ -1487,9 +1753,11 @@ const Paintball3D = (function () {
         prev.name = String(rp.n || prev.name).slice(0, 14);
         prev.cla = rp.cla;
         prev.col = CLAN_HEX[rp.cla] || prev.col;
+        if (rp.custom) prev.custom = rp.custom;
+        if (rp.cls) prev.cls = rp.cls;
         nextRivals.push(prev);
       } else {
-        nextRivals.push(makeRivalActor(rp.id, rp.n, rp.cla, false, idx));
+        nextRivals.push(makeRivalActor(rp.id, rp.n, rp.cla, false, idx, rp.custom, rp.cls));
       }
     });
 
@@ -1514,11 +1782,15 @@ const Paintball3D = (function () {
       const prev = oldAllyMap[ap.id];
       if (prev) {
         prev.name = String(ap.n || prev.name).slice(0, 14);
+        if (ap.custom) prev.custom = ap.custom;
+        if (ap.cls) prev.cls = ap.cls;
         return prev;
       }
       return {
         id: ap.id,
         name: String(ap.n || "Aliado").slice(0, 14),
+        cls: ap.cls || "STRIKER",
+        custom: ap.custom || makeBotPreset(idx + 2, myCla),
         x: (idx - 1) * 2.4,
         z: 4.8 + (idx % 2) * 0.8,
         vx: (idx % 2 === 0 ? 1 : -1) * 1.9,
@@ -1934,17 +2206,14 @@ const Paintball3D = (function () {
         const a = r.obj;
         const p = proj(a.x, -1.42, a.z);
         if (p) {
-          const sc = Math.max(0.45, p.s / 100);
-          ctx.save();
-          ctx.translate(p.x, p.y);
-          ctx.scale(sc, sc);
-          ctx.fillStyle = "#0F172A";
-          ctx.strokeStyle = "#39FF88";
-          ctx.lineWidth = 2.5;
-          ctx.beginPath(); ctx.roundRect(-13, -16, 26, 30, 8); ctx.fill(); ctx.stroke();
-          ctx.restore();
+          const sc = Math.max(0.54, p.s / 100);
+          drawFallGuysBeanCanvas(ctx, p.x, p.y, sc, a.custom, {
+            classId: a.cls,
+            teamRingCol: "#39FF88",
+            walkPhase: performance.now() * 0.008 + a.x
+          });
           nametags.push({
-            isAlly: true, px: p.x, tagY: p.y - 22 * sc,
+            isAlly: true, px: p.x, tagY: p.y - 34 * sc,
             label: "Aliado · " + a.name, tw: 92, col: "#39FF88"
           });
         }
@@ -1953,29 +2222,21 @@ const Paintball3D = (function () {
         if (b.state === "respawn") return;
         const p = proj(b.x, -1.35, b.z);
         if (p) {
-          const sc = Math.max(0.48, p.s / 95);
+          const sc = Math.max(0.56, p.s / 94);
           const isAimed = b.id === st.aimedId;
-          ctx.save();
-          ctx.translate(p.x, p.y);
-          ctx.scale(sc, sc);
-          ctx.fillStyle = b.hitFlash > 0 ? "#FFFFFF" : "#1E293B";
-          ctx.strokeStyle = isAimed ? "#FFFFFF" : b.col;
-          ctx.lineWidth = isAimed ? 4 : 3;
-          ctx.beginPath(); ctx.roundRect(-14, -18, 28, 34, 9); ctx.fill(); ctx.stroke();
-          ctx.fillStyle = b.col;
-          ctx.fillRect(-9, -12, 18, 6);
-          if (isAimed) {
-            ctx.strokeStyle = "#FFB800";
-            ctx.lineWidth = 2.4;
-            ctx.strokeRect(-22, -26, 44, 48);
-          }
-          ctx.restore();
+          drawFallGuysBeanCanvas(ctx, p.x, p.y, sc, b.custom, {
+            classId: b.cls,
+            teamRingCol: b.col,
+            hitFlash: b.hitFlash > 0,
+            aimed: isAimed,
+            walkPhase: performance.now() * 0.009 + b.x
+          });
 
           const label = b.name + " · " + (CLAN_SIGLA[b.cla] || b.cla);
           ctx.font = "800 11px system-ui, sans-serif";
           const tw = Math.max(58, Math.ceil(ctx.measureText(label).width) + 12);
           nametags.push({
-            isAlly: false, px: p.x, tagY: p.y - 28 * sc,
+            isAlly: false, px: p.x, tagY: p.y - 38 * sc,
             label: label, tw: tw, col: b.col,
             hp: b.hp, maxHp: b.maxHp, isAimed: isAimed
           });
@@ -1991,15 +2252,14 @@ const Paintball3D = (function () {
         const p = proj(st.px, -1.45, st.pz);
         if (p) {
           ctx.save();
-          ctx.translate(p.x, p.y);
           if (st.koT > 0) ctx.globalAlpha = 0.35;
           else if (st.invulnT > 0 && Math.floor(performance.now() / 80) % 2 === 0) ctx.globalAlpha = 0.55;
-          ctx.fillStyle = "#0F172A";
-          ctx.strokeStyle = st.shieldHits > 0 ? "#00F0FF" : myCol;
-          ctx.lineWidth = st.shieldHits > 0 ? 4.5 : 3;
-          ctx.beginPath(); ctx.roundRect(-16, -20, 32, 36, 10); ctx.fill(); ctx.stroke();
-          ctx.fillStyle = visor;
-          ctx.fillRect(-10, -14, 20, 6);
+          drawFallGuysBeanCanvas(ctx, p.x, p.y, 1.05, myCustom, {
+            classId: myCls,
+            teamRingCol: myCol,
+            shield: st.shieldHits > 0,
+            walkPhase: (Math.abs(st.vxEstimate) > 0.2 ? performance.now() * 0.015 : performance.now() * 0.004)
+          });
           ctx.restore();
         }
       }
@@ -2179,8 +2439,10 @@ const Paintball3D = (function () {
     ctx = canvas.getContext("2d");
     myId = (profile && profile.alunoId) || "";
     myCla = (profile && profile.cla) || "VORTICE";
-    visor = getVisorHex(profile && profile.custom && profile.custom.visor);
-    hat = (profile && profile.custom && profile.custom.hat) || "visor";
+    myCls = (profile && profile.classe) || "STRIKER";
+    myCustom = getSafeBeanSpec(profile && profile.custom, myCls).norm;
+    visor = getVisorHex(myCustom.body || myCustom.visor);
+    hat = myCustom.hat || "crown";
     onSplatCb = onSplat;
     keys = {};
     pointer = { x: 380, y: 180, active: false, down: false };

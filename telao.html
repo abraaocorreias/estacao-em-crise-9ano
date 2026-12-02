@@ -1011,8 +1011,25 @@
         const nomes = ["Ana", "Lucas", "Kauã", "Beatriz", "Pedro", "Lívia", "Mateus", "Sofia", "Gabriel", "Yasmim", "Rafael", "Clara", "Enzo", "Júlia", "Davi", "Letícia", "Thiago", "Mariana", "Vitor", "Camila", "Igor", "Raissa", "Bruno", "Heloísa", "Caio", "Lara", "Artur", "Brenda", "Diego", "Esther", "Filipe", "Giovana", "Heitor", "Isabela", "João", "Kamilly"];
         const classes = ["STRIKER", "GUARDIAO", "ORACULO", "PHANTOM"];
         const clanIds = ["VORTICE", "ECLIPSE", "FORJA", "RAIJIN"];
+        const botBodies = ["pink", "cyan", "mint", "gold", "violet", "coral", "sky", "cream"];
+        const botFaces = ["happy", "wink", "star", "cool", "cyber"];
+        const botHats = ["crown", "cat", "sprout", "halo", "cap", "wings", "hood", "visor", "none"];
+        const botTrails = ["plasma", "star", "bolt", "voxel"];
         for (let i = 0; i < 36; i++) {
-          OverpassNet.dispatch({ type: "JOIN_LOBBY", alunoId: "BOT_" + i, nome: nomes[i], classe: classes[i % 4] });
+          const bBody = botBodies[i % botBodies.length];
+          OverpassNet.dispatch({
+            type: "JOIN_LOBBY",
+            alunoId: "BOT_" + i,
+            nome: nomes[i],
+            classe: classes[i % 4],
+            custom: {
+              body: bBody,
+              visor: bBody,
+              face: botFaces[i % botFaces.length],
+              hat: botHats[i % botHats.length],
+              trail: botTrails[i % botTrails.length]
+            }
+          });
         }
         btn.textContent = "Parar Bots (36)";
         botTimer = setInterval(function () {
@@ -1063,7 +1080,10 @@
           ? allList.filter(function (p) { return String(p.n || "").toLowerCase().indexOf(q) !== -1; })
           : allList;
 
-        const sig = q + "|" + filtered.map(function (p) { return p.id + ":" + p.n + ":" + p.cla + ":" + (OverpassNet.isReclaimUnlocked && OverpassNet.isReclaimUnlocked(p.id) ? 1 : 0); }).join(",");
+        const sig = q + "|" + filtered.map(function (p) {
+          const c = p.custom || {};
+          return p.id + ":" + p.n + ":" + p.cla + ":" + (c.body || c.visor || "") + "/" + (c.face || "") + "/" + (c.hat || "") + ":" + (OverpassNet.isReclaimUnlocked && OverpassNet.isReclaimUnlocked(p.id) ? 1 : 0);
+        }).join(",");
         if (sig === prevManageSig) return;
         prevManageSig = sig;
 
@@ -1082,7 +1102,8 @@
           }).join("");
           return `<div style="display:flex; align-items:center; justify-content:space-between; gap:6px; padding:3px 6px; background:var(--panel-2); border-radius:6px; font-size:11.5px;">
             <span style="display:flex; align-items:center; gap:5px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
-              <span style="width:8px; height:8px; border-radius:50%; background:${cor}; flex-shrink:0;"></span>
+              <span style="width:7px; height:7px; border-radius:50%; background:${cor}; flex-shrink:0;"></span>
+              <span style="width:22px; height:22px; flex-shrink:0;">${getClassAvatarSvg(p.cls, 22, p.custom)}</span>
               <strong style="overflow:hidden; text-overflow:ellipsis;">${esc(p.n)}</strong>
             </span>
             <span style="display:flex; align-items:center; gap:4px; flex-shrink:0;">
@@ -1272,7 +1293,7 @@
             }).join("");
             const mvpsHtml = (sum.mvps || []).map(function (m, idx) {
               const cor = (OVERPASS_CLANS[m.cla] && OVERPASS_CLANS[m.cla].cor) || "#00F0FF";
-              return `<span class="badge" style="border-color:${cor}; color:var(--ink); font-size:11px;">#${idx + 1} <strong style="color:${cor};">${esc(m.n)}</strong> · ${m.pts} pts · ${m.tasksDone} tasks (${m.acertoPct}%)</span>`;
+              return `<span class="badge mvp-badge-bean" style="border-color:${cor}; color:var(--ink); font-size:11px;">${getClassAvatarSvg(m.cls, 22, m.custom)}<span>#${idx + 1} <strong style="color:${cor};">${esc(m.n)}</strong> · ${m.pts} pts · ${m.tasksDone} tasks (${m.acertoPct}%)</span></span>`;
             }).join("") || '<span style="font-size:11.5px; color:var(--ink-muted);">Sem MVPs registrados.</span>';
             const critDescs = (descRep && descRep.descriptors || []).filter(function (d) { return d.nivel === "Crítico" || d.nivel === "Atenção"; }).slice(0, 4);
             const descStripHtml = critDescs.length
@@ -1415,8 +1436,11 @@
 
         document.getElementById("mvpList").innerHTML = (snap.topPlayers || []).slice(0, 5).map(function (p, i) {
           const cor = OVERPASS_CLANS[p.cla] ? OVERPASS_CLANS[p.cla].cor : "#00F0FF";
-          return `<div style="display:flex; justify-content:space-between; align-items:center; padding:5px 8px; background:var(--panel-2); border-radius:8px;">
-            <span><strong style="color:${cor};">#${i + 1} ${esc(p.n)}</strong> <span style="color:var(--ink-muted);">(${p.tasksDone || p.ok} tasks · 🕵️${p.unmasks || 0})</span></span>
+          return `<div class="mvp-row">
+            <span class="mvp-avatar-wrap">
+              <span class="bean-mini-slot">${getClassAvatarSvg(p.cls, 26, p.custom)}</span>
+              <span><strong style="color:${cor};">#${i + 1} ${esc(p.n)}</strong> <span style="color:var(--ink-muted);">(${p.tasksDone || p.ok} tasks · 🕵️${p.unmasks || 0})</span></span>
+            </span>
             <strong class="tabular">${p.pts} pts</strong>
           </div>`;
         }).join("") || '<div style="color:var(--ink-muted);">Aguardando início das Tasks...</div>';
